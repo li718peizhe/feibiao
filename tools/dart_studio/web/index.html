@@ -1,0 +1,1048 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DartStudio · 飞镖发射架 3D 孪生与在线调参工作台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶栏：连接与高频控制 -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-dot" id="brandDot"></span>
+          <span>DARTSTUDIO</span>
+        </div>
+
+        <div class="seg-group" id="connModeGroup">
+          <button class="seg-btn active" data-conn-tab="serial" onclick="switchConnTab('serial')">串口</button>
+          <button class="seg-btn" data-conn-tab="bridge" onclick="switchConnTab('bridge')">桥接</button>
+          <button class="seg-btn" data-conn-tab="replay" onclick="switchConnTab('replay')">回放</button>
+        </div>
+
+        <div class="conn-pane active" id="paneSerial">
+          <select id="portSelect" title="选择 C 板 USB 串口"></select>
+          <button class="icon-btn" title="刷新串口列表" onclick="send({action:'list_ports'})">↻</button>
+          <button class="primary" onclick="connectSerial()">连接</button>
+        </div>
+
+        <div class="conn-pane" id="paneBridge">
+          <input type="text" id="bridgeUrl" placeholder="ws://192.168.x.x:8766" />
+          <button class="primary" onclick="connectBridge()">连接桥接</button>
+        </div>
+
+        <div class="conn-pane" id="paneReplay">
+          <input type="text" id="replayPath" placeholder="录包路径 (.jsonl / .bin)" />
+          <button class="primary" onclick="connectReplay()">回放</button>
+        </div>
+
+        <button onclick="send({action:'disconnect'})">断开</button>
+      </div>
+
+      <div class="topbar-right">
+        <select id="hzSelect" onchange="updateRate()" title="遥测频率">
+          <option value="10">10 Hz</option>
+          <option value="20">20 Hz</option>
+          <option value="50" selected>50 Hz</option>
+          <option value="100">100 Hz</option>
+        </select>
+        <label class="toggle-chip" title="连接上位机时自动静音 OnMonitor 文本输出">
+          <input type="checkbox" id="muteCheck" checked onchange="updateRate()" />
+          <span>静音文本</span>
+        </label>
+        <button id="recBtn" onclick="toggleRecord()">
+          <span class="rec-dot"></span>
+          <span id="recBtnText">录包</span>
+        </button>
+        <button onclick="send({action:'export_diff'})">导出 Diff</button>
+      </div>
+    </header>
+
+    <!-- 语义化安全与诊断状态条 -->
+    <div class="status-strip">
+      <div class="status-group">
+        <span class="pill" id="bConn">未连接</span>
+        <span class="pill accent" id="bMode">Mode <strong>-</strong></span>
+        <span class="pill" id="bFault">Fault <strong>-</strong></span>
+        <span class="pill" id="bLatch">Latch <strong>-</strong></span>
+        <span class="pill" id="bHold">HOLD <strong>-</strong></span>
+        <span class="pill" id="bStep">Step <strong>-</strong></span>
+      </div>
+      <div class="status-group">
+        <span class="pill" id="bRs485">RS485 <strong>- / - N</strong></span>
+        <span class="pill" id="bTick">Tick <strong>-/- us</strong></span>
+        <span class="pill" id="bLate">Late <strong>0</strong></span>
+      </div>
+    </div>
+
+    <!-- 主工作区：左（3D 孪生 + 2x2 波形） / 右（调参 / 遥测 / 日志） -->
+    <div class="workspace">
+      <div class="left-pane" id="leftPane">
+        <!-- 嵌入式 MuJoCo 3D 孪生视口 -->
+        <section class="panel twin-panel">
+          <div class="twin-viewport">
+            <img id="twinStream" class="hidden" alt="MuJoCo 3D Twin" />
+            <div class="twin-placeholder" id="twinPlaceholder">
+              <strong>MuJoCo 3D 数字孪生</strong>
+              <span>正在连接离屏渲染流...</span>
+            </div>
+
+            <div class="twin-overlay-top">
+              <div class="twin-title-chip">
+                <span>3D TWIN</span>
+                <span class="twin-hud-badge" id="twinHudState">IDLE</span>
+              </div>
+              <div class="twin-toolbar">
+                <button class="sm ghost" data-twin-preset="近景" onclick="twin.setPreset('近景')">近景</button>
+                <button class="sm ghost" data-twin-preset="全景" onclick="twin.setPreset('全景')">全景</button>
+                <button class="sm ghost" data-twin-preset="侧面" onclick="twin.setPreset('侧面')">侧面</button>
+                <button class="sm ghost" data-twin-preset="俯视" onclick="twin.setPreset('俯视')">俯视</button>
+                <span class="divider"></span>
+                <button class="sm ghost" id="btnTwinWire" onclick="twin.toggleWireframe()">线框</button>
+                <button class="sm ghost" id="btnTwinPause" onclick="twin.togglePause()">暂停</button>
+                <button class="sm ghost" onclick="twin.resetCamera()" title="复位视角">复位</button>
+              </div>
+            </div>
+
+            <div class="twin-overlay-bottom">
+              <div class="twin-hud-pose" id="twinHudPose">等待遥测数据...</div>
+              <div class="twin-hint">左键旋转 · 右键平移 · 滚轮缩放 · 双击复位</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2x2 双向高清示波器 -->
+        <section class="panel scope-panel">
+          <div class="panel-bar">
+            <div class="panel-bar-title">
+              <span>双向示波器</span>
+              <span class="panel-bar-sub">10s 共享时间轴 · y=0 零基线 · ▲ 向上 / ▼ 向下</span>
+            </div>
+            <div class="panel-bar-actions">
+              <div class="seg-group">
+                <button class="seg-btn active" id="btnScopePos" onclick="switchScopePreset('pos')">位置 / 拉力</button>
+                <button class="seg-btn" id="btnScopeVel" onclick="switchScopePreset('vel')">速度 / 电流</button>
+              </div>
+              <button class="sm" id="btnScopePause" onclick="toggleScopePause()">冻结</button>
+              <button class="sm" onclick="scope.clear()">清空</button>
+            </div>
+          </div>
+
+          <div class="scope-grid" id="scopeGrid">
+            <div class="scope-card" id="card0">
+              <div class="scope-head">
+                <span class="scope-name" id="title0">Slider L/R (m)</span>
+                <div class="scope-legend" id="leg0"></div>
+                <div class="scope-head-right">
+                  <span class="dir-badge" id="dirSlider">● 静止</span>
+                  <button class="icon-btn ghost" title="放大/还原" onclick="toggleMaximizeCard('card0')">⤢</button>
+                </div>
+              </div>
+              <div class="scope-canvas-wrap"><canvas id="cvsSlider"></canvas></div>
+            </div>
+
+            <div class="scope-card" id="card1">
+              <div class="scope-head">
+                <span class="scope-name" id="title1">Pitch (m)</span>
+                <div class="scope-legend" id="leg1"></div>
+                <div class="scope-head-right">
+                  <span class="dir-badge" id="dirPitch">● 静止</span>
+                  <button class="icon-btn ghost" title="放大/还原" onclick="toggleMaximizeCard('card1')">⤢</button>
+                </div>
+              </div>
+              <div class="scope-canvas-wrap"><canvas id="cvsPitch"></canvas></div>
+            </div>
+
+            <div class="scope-card" id="card2">
+              <div class="scope-head">
+                <span class="scope-name" id="title2">Yaw (rad)</span>
+                <div class="scope-legend" id="leg2"></div>
+                <div class="scope-head-right">
+                  <span class="dir-badge" id="dirYaw">● 静止</span>
+                  <button class="icon-btn ghost" title="放大/还原" onclick="toggleMaximizeCard('card2')">⤢</button>
+                </div>
+              </div>
+              <div class="scope-canvas-wrap"><canvas id="cvsYaw"></canvas></div>
+            </div>
+
+            <div class="scope-card" id="card3">
+              <div class="scope-head">
+                <span class="scope-name" id="title3">RS485 拉力 (N)</span>
+                <div class="scope-legend" id="leg3"></div>
+                <div class="scope-head-right">
+                  <span class="dir-badge" id="dirForce">● 静止</span>
+                  <button class="icon-btn ghost" title="放大/还原" onclick="toggleMaximizeCard('card3')">⤢</button>
+                </div>
+              </div>
+              <div class="scope-canvas-wrap"><canvas id="cvsForce"></canvas></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="resizer" id="paneResizer" title="拖拽调整左右宽度"></div>
+
+      <!-- 右侧标签化控制面板 -->
+      <div class="right-pane" id="rightPane">
+        <section class="panel inspector-panel">
+          <div class="tab-bar">
+            <button class="tab-btn active" data-tab="params" onclick="switchRightTab('params')">
+              在线调参 <span class="tab-count" id="dirtyCount">0</span>
+            </button>
+            <button class="tab-btn" data-tab="telem" onclick="switchRightTab('telem')">
+              实时遥测
+            </button>
+            <button class="tab-btn" data-tab="rs485" onclick="switchRightTab('rs485')">
+              RS485配置
+            </button>
+            <button class="tab-btn" data-tab="log" onclick="switchRightTab('log')">
+              事件日志 <span class="tab-count" id="logCount">0</span>
+            </button>
+          </div>
+
+          <!-- Tab 1: 分组白名单调参 -->
+          <div class="tab-content active" id="tabParams">
+            <div class="param-toolbar">
+              <input type="text" id="paramFilter" placeholder="搜索参数（如 yaw / kp / speed）..." oninput="renderParams()" />
+              <button class="sm" id="btnDirtyOnly" onclick="toggleDirtyOnly()" title="仅显示已偏离默认值的参数">仅已改</button>
+              <button class="sm" onclick="refreshParamList()" title="重新从固件拉取参数列表">拉取</button>
+              <button class="sm danger" onclick="resetParams()" title="全部恢复为 dart_params.hpp 默认值">重置</button>
+            </div>
+            <div class="param-list" id="paramList">
+              <div class="param-empty">连接 C 板串口或桥接后自动加载白名单参数（仅修改 RAM，断电恢复默认）</div>
+            </div>
+          </div>
+
+          <!-- Tab 2: 实时遥测数值表 -->
+          <div class="tab-content" id="tabTelem">
+            <div class="telem-scroll" id="telemGrid">
+              <div class="telem-card">
+                <div class="telem-card-head">Slider 滑块 (L / R)</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">L Pos</span><span class="telem-v" id="tvSlLPos">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">R Pos</span><span class="telem-v" id="tvSlRPos">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">L Vel</span><span class="telem-v" id="tvSlLVel">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">R Vel</span><span class="telem-v" id="tvSlRVel">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">L Cmd</span><span class="telem-v" id="tvSlLCmd">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">R Cmd</span><span class="telem-v" id="tvSlRCmd">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head">Pitch / Yaw / Arm</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">Pitch Pos</span><span class="telem-v" id="tvPiPos">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Pitch Tgt</span><span class="telem-v" id="tvPiTgt">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Pitch Vel/Cmd</span><span class="telem-v" id="tvPiVC">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Yaw Pos</span><span class="telem-v" id="tvYawPos">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Yaw Tgt</span><span class="telem-v" id="tvYawTgt">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Yaw Vel/Cmd</span><span class="telem-v" id="tvYawVC">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Arm Pos</span><span class="telem-v" id="tvArmPos">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Arm Cmd/Tmp</span><span class="telem-v" id="tvArmCT">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head">RS485 拉力传感器</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">Left Force</span><span class="telem-v" id="tvRsLF">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Right Force</span><span class="telem-v" id="tvRsRF">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Left Raw</span><span class="telem-v" id="tvRsLRaw">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Right Raw</span><span class="telem-v" id="tvRsRRaw">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head">遥控器 RC &amp; 控制诊断</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">Left X</span><span class="telem-v" id="tvRcLX">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Right Y</span><span class="telem-v" id="tvRcRY">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Wheel</span><span class="telem-v" id="tvRcWh">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Switches</span><span class="telem-v" id="tvRcSw">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Homed Mask</span><span class="telem-v" id="tvHomed">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Online Mask</span><span class="telem-v" id="tvOnline">-</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab: 执行器控制 -->
+          <div class="tab-content" id="tabActuators">
+            <p id="actSafety">等待实时遥测；仅 R=M、遥控在线且无故障/忙/回零时允许控制。</p>
+            <button style="background:#b42318;color:white" onclick="releaseActuators()">全部释放 / 原地保持（Space）</button>
+            <section><h3>GM6020 摆臂</h3><p id="actArmState">—</p>
+              <input id="actArm" type="number" min="-45" max="52" step="0.1" value="0" oninput="document.getElementById('actArmRange').value=this.value">°
+              <input id="actArmRange" type="range" min="-45" max="52" step="0.1" value="0" oninput="document.getElementById('actArm').value=this.value">
+              <select id="actArmSpeed"><option value="15">慢 15°/s</option><option value="30">中 30°/s</option><option value="60">默认 60°/s</option></select>
+              <div id="actArmSteps"></div><div id="actArmPresets"></div>
+              <button onclick="actuatorSend(1)">下发角度</button><button onclick="send({action:'actuator_cmd',target:1,op:2})">停止保持</button>
+            </section>
+            <section><h3>推杆舵机 <span id="actCrankMode"></span></h3><p id="actCrankState">—</p>
+              <input id="actCrank" type="number" min="500" max="2500" value="1500" oninput="document.getElementById('actCrankRange').value=this.value">µs
+              <input id="actCrankRange" type="range" min="500" max="2500" value="1500" oninput="document.getElementById('actCrank').value=this.value">
+              <div id="actCrankSteps"></div><div id="actCrankPresets"></div><button onclick="actuatorSend(3)">下发脉宽</button>
+              <h4>标定记录便签</h4><div id="actNotes"></div><button onclick="navigator.clipboard.writeText(document.getElementById('actNotes').innerText)">复制便签</button>
+            </section>
+            <details><summary>锁止舵机（开锁受固件安全门控保护）</summary><p id="actLockState">—</p>
+              <input id="actLock" type="number" min="1500" max="2000" value="1500">µs
+              <button onclick="confirmActuatorLock()">下发锁止脉宽（二次确认）</button>
+            </details>
+          </div>
+          <!-- Tab 3: RS485 变送器配置 -->
+          <div class="tab-content" id="tabRs485">
+            <div class="param-toolbar" style="flex-wrap:wrap; gap:6px;">
+              <button class="sm primary" onclick="send({action:'rs485_cfg_read'})">读取配置</button>
+              <button class="sm" onclick="send({action:'rs485_cfg_write', flags:7, ad_speed:2, filter:1, zero_track:0})">写入 80Hz+滤波1</button>
+              <button class="sm warn" style="border-color:var(--warn); color:#fbbf24;" onclick="confirmRs485Baud(5)">迁移 115200</button>
+              <button class="sm" onclick="confirmRs485Baud(1)">回退 9600</button>
+            </div>
+            <div class="telem-scroll">
+              <div class="telem-card">
+                <div class="telem-card-head" style="display:flex; justify-content:space-between; align-items:center;">
+                  <span>C 板总线状态</span>
+                  <span class="pill" id="rs485StatusPill">未读取</span>
+                </div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">锁存波特率</span><span class="telem-v" id="rs485ActiveBaud">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">混速告警</span><span class="telem-v" id="rs485Mixed">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head">左站 (ID=2) 真实寄存器快照</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">在线 / 波特率</span><span class="telem-v" id="rs485LBaud">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">AD 速度 (07)</span><span class="telem-v" id="rs485LSpeed">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">数字滤波 (06)</span><span class="telem-v" id="rs485LFilter">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">零点跟踪 (08)</span><span class="telem-v" id="rs485LZero">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">小数点 (01)</span><span class="telem-v" id="rs485LDp">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">原始读数 raw</span><span class="telem-v" id="rs485LRaw">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head">右站 (ID=1) 真实寄存器快照</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">在线 / 波特率</span><span class="telem-v" id="rs485RBaud">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">AD 速度 (07)</span><span class="telem-v" id="rs485RSpeed">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">数字滤波 (06)</span><span class="telem-v" id="rs485RFilter">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">零点跟踪 (08)</span><span class="telem-v" id="rs485RZero">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">小数点 (01)</span><span class="telem-v" id="rs485RDp">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">原始读数 raw</span><span class="telem-v" id="rs485RRaw">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card" style="padding:8px 10px; color:var(--text-muted); font-size:11.5px; line-height:1.5;">
+                安全门控：读取仅限空闲态；写入配置与迁移波特率严格仅限 <strong style="color:var(--text-primary)">Powerless</strong> 且非持滑块态。<br/>
+                注意：绿板波特率指令仅在变送器<strong style="color:#fbbf24">上电 30 秒内</strong>有效；若返回 NeedPowerCycle 请断电重启后重试。
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: 事件与 ACK 日志 -->
+          <div class="tab-content" id="tabLog">
+            <div class="log-toolbar">
+              <span>协议握手、参数 ACK 与连接状态日志</span>
+              <button class="sm" onclick="clearLogs()">清空日志</button>
+            </div>
+            <div class="log-box" id="logBox"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- 二次确认弹窗 -->
+  <dialog id="confirmDlg">
+    <h3 id="confirmTitle">高幅参数修改确认</h3>
+    <p id="confirmText" style="color:var(--text-secondary); margin:0;"></p>
+    <div class="dialog-actions">
+      <button onclick="closeConfirm(false)">取消</button>
+      <button class="danger" onclick="closeConfirm(true)">确认下发</button>
+    </div>
+  </dialog>
+
+  <!-- Diff 导出弹窗 -->
+  <dialog id="diffDlg">
+    <h3>dart_params.hpp 差异摘要</h3>
+    <pre class="diff-pre" id="diffText"></pre>
+    <div class="dialog-actions">
+      <button onclick="copyDiff()">复制内容</button>
+      <button class="primary" onclick="document.getElementById('diffDlg').close()">关闭</button>
+    </div>
+  </dialog>
+
+  <script src="/twin.js"></script>
+  <script src="/scope.js"></script>
+  <script src="/studio-socket.js"></script>
+  <script>
+    const params = {};
+    const collapsedGroups = new Set();
+    let recording = false;
+    let pendingConfirm = null;
+    let pendingActuatorLock = null;
+    let dirtyOnly = false;
+    let logTotal = 0;
+    let paramRenderTimer = null;
+
+    const MODES = ["Powerless", "Manual", "Automatic"];
+    const LATCH = ["Unknown", "Latched", "Released"];
+
+    const SCOPE_PRESETS = {
+      pos: [
+        {
+          canvasId: "cvsSlider", badgeId: "dirSlider", titleId: "title0", legendId: "leg0",
+          title: "Slider L/R (m)", minSpan: 0.1, deadband: 0.005, decimals: 4,
+          series: [
+            { key: "slider_l_pos", color: "#38bdf8", label: "L", dir: 1 },
+            { key: "slider_r_pos", color: "#34d399", label: "R", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsPitch", badgeId: "dirPitch", titleId: "title1", legendId: "leg1",
+          title: "Pitch (m)", minSpan: 0.02, deadband: 0.002, decimals: 4,
+          series: [
+            { key: "pitch_pos", color: "#34d399", label: "pos", dir: 1 },
+            { key: "pitch_target", color: "#38bdf8", label: "tgt", dir: 1, dashed: true },
+          ],
+        },
+        {
+          canvasId: "cvsYaw", badgeId: "dirYaw", titleId: "title2", legendId: "leg2",
+          title: "Yaw (rad)", minSpan: 0.5, deadband: 0.05, decimals: 3,
+          series: [
+            { key: "yaw_pos", color: "#34d399", label: "pos", dir: 1 },
+            { key: "yaw_target", color: "#38bdf8", label: "tgt", dir: 1, dashed: true },
+          ],
+        },
+        {
+          canvasId: "cvsForce", badgeId: "dirForce", titleId: "title3", legendId: "leg3",
+          title: "RS485 拉力 (N)", minSpan: 50.0, deadband: 5.0, decimals: 1,
+          series: [
+            { key: "rs485_l_force_n", color: "#38bdf8", label: "L", dir: 1 },
+            { key: "rs485_r_force_n", color: "#fb923c", label: "R", dir: 1 },
+          ],
+        },
+      ],
+      vel: [
+        {
+          canvasId: "cvsSlider", badgeId: "dirSlider", titleId: "title0", legendId: "leg0",
+          title: "Slider 电流指令", minSpan: 2000, deadband: 100, decimals: 0,
+          series: [
+            { key: "slider_l_cmd", color: "#38bdf8", label: "L", dir: 1 },
+            { key: "slider_r_cmd", color: "#34d399", label: "R", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsPitch", badgeId: "dirPitch", titleId: "title1", legendId: "leg1",
+          title: "Pitch 电流指令", minSpan: 2000, deadband: 100, decimals: 0,
+          series: [
+            { key: "pitch_cmd", color: "#34d399", label: "cmd", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsYaw", badgeId: "dirYaw", titleId: "title2", legendId: "leg2",
+          title: "Yaw 电流指令", minSpan: 2000, deadband: 100, decimals: 0,
+          series: [
+            { key: "yaw_cmd", color: "#38bdf8", label: "cmd", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsForce", badgeId: "dirForce", titleId: "title3", legendId: "leg3",
+          title: "Arm 电流指令", minSpan: 2000, deadband: 100, decimals: 0,
+          series: [
+            { key: "arm_cmd", color: "#fb923c", label: "cmd", dir: 1 },
+          ],
+        },
+      ],
+    };
+
+    function log(msg, level = "info") {
+      const box = document.getElementById("logBox");
+      const line = document.createElement("div");
+      line.className = `log-line ${level}`;
+      line.innerHTML = `<span class="log-ts">${new Date().toLocaleTimeString()}</span><span class="log-msg"></span>`;
+      line.querySelector(".log-msg").textContent = msg;
+      box.appendChild(line);
+      while (box.children.length > 400) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+      logTotal += 1;
+      document.getElementById("logCount").textContent = logTotal;
+    }
+
+    function clearLogs() {
+      document.getElementById("logBox").innerHTML = "";
+      logTotal = 0;
+      document.getElementById("logCount").textContent = "0";
+    }
+
+    function send(obj) {
+      if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+    }
+
+    const twin = new window.EmbeddedTwinController(send);
+    twin.startStream();
+
+    const scope = new window.BidirectionalScope(SCOPE_PRESETS.pos);
+
+    function switchConnTab(mode) {
+      document.querySelectorAll("#connModeGroup .seg-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-conn-tab") === mode);
+      });
+      document.getElementById("paneSerial").classList.toggle("active", mode === "serial");
+      document.getElementById("paneBridge").classList.toggle("active", mode === "bridge");
+      document.getElementById("paneReplay").classList.toggle("active", mode === "replay");
+    }
+
+    function switchRightTab(tab) {
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-tab") === tab);
+      });
+      document.getElementById("tabParams").classList.toggle("active", tab === "params");
+      document.getElementById("tabTelem").classList.toggle("active", tab === "telem");
+      document.getElementById("tabRs485").classList.toggle("active", tab === "rs485");
+      document.getElementById("tabLog").classList.toggle("active", tab === "log");
+      document.getElementById("tabActuators").classList.toggle("active", tab === "actuators");
+    }
+
+    function switchScopePreset(key) {
+      document.getElementById("btnScopePos").classList.toggle("active", key === "pos");
+      document.getElementById("btnScopeVel").classList.toggle("active", key === "vel");
+      scope.setConfigs(SCOPE_PRESETS[key]);
+    }
+
+    function toggleScopePause() {
+      const paused = scope.togglePause();
+      const btn = document.getElementById("btnScopePause");
+      btn.textContent = paused ? "恢复" : "冻结";
+      btn.classList.toggle("active", paused);
+    }
+
+    function toggleMaximizeCard(cardId) {
+      const grid = document.getElementById("scopeGrid");
+      const card = document.getElementById(cardId);
+      const isMax = card.classList.contains("maximized");
+      grid.querySelectorAll(".scope-card").forEach((c) => c.classList.remove("maximized"));
+      if (!isMax) {
+        card.classList.add("maximized");
+        grid.classList.add("has-maximized");
+      } else {
+        grid.classList.remove("has-maximized");
+      }
+      scope.scheduleDraw();
+    }
+
+    // 拖拽调整左右分栏宽度
+    (function initResizer() {
+      const resizer = document.getElementById("paneResizer");
+      const rightPane = document.getElementById("rightPane");
+      let active = false;
+      resizer.addEventListener("pointerdown", (e) => {
+        active = true;
+        resizer.classList.add("dragging");
+        resizer.setPointerCapture(e.pointerId);
+      });
+      resizer.addEventListener("pointermove", (e) => {
+        if (!active) return;
+        const w = Math.max(310, Math.min(580, window.innerWidth - e.clientX));
+        rightPane.style.width = `${w}px`;
+      });
+      const stop = () => {
+        if (!active) return;
+        active = false;
+        resizer.classList.remove("dragging");
+      };
+      resizer.addEventListener("pointerup", stop);
+      resizer.addEventListener("pointercancel", stop);
+    })();
+
+    ws.onopen = () => {
+      log("WebSocket 控制通道已连接", "ok");
+      send({ action: "list_ports" });
+    };
+    ws.onclose = () => {
+      log("WebSocket 控制通道已断开", "err");
+      const badge = document.getElementById("bConn");
+      badge.textContent = "未连接";
+      badge.className = "pill";
+      document.getElementById("brandDot").classList.remove("online");
+    };
+    ws.onmessage = (ev) => {
+      const d = JSON.parse(ev.data);
+      if (d.type === "ports") {
+        const sel = document.getElementById("portSelect");
+        const prev = sel.value;
+        sel.innerHTML = "";
+        if (!d.ports.length) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "未检测到串口";
+          sel.appendChild(opt);
+        } else {
+          d.ports.forEach((p) => {
+            const opt = document.createElement("option");
+            opt.value = p.device;
+            opt.textContent = `${p.device} · ${p.description}`;
+            sel.appendChild(opt);
+          });
+          if (prev) sel.value = prev;
+        }
+      } else if (d.type === "conn") {
+        const b = document.getElementById("bConn");
+        b.textContent = d.connected ? `已连接 · ${d.mode}` :
+          d.state === "connecting" ? `连接中 · ${d.mode}` : "已断开";
+        b.className = "pill " + (d.connected ? "ok" : "");
+        document.getElementById("brandDot").classList.toggle("online", !!d.connected);
+        clearParams();
+        log(b.textContent, d.connected ? "ok" : "warn");
+      } else if (d.type === "hello_ack") {
+        if (d.schema_changed) clearParams();
+        log(`HELLO_ACK ver=${d.proto_ver} hz=${d.telem_hz} schema=0x${d.param_schema_hash.toString(16)}`, "ok");
+      } else if (d.type === "telemetry_fast") {
+        onTelemetryFast(d);
+        updateActuators(d);
+      } else if (d.type === "actuator_ack") {
+        log(`执行器 ${d.target}: ${['Ok','NotInstalled','ForbiddenMode','OutOfRange','SafetyBlocked','PreemptedByRemote'][d.status] || d.status}`, d.status === 0 ? 'ok' : 'warn');
+      } else if (d.type === "telemetry_event") {
+        document.getElementById("bStep").innerHTML = `Step <strong>${d.step_name} (${d.darts_remaining})</strong>`;
+      } else if (d.type === "param_info") {
+        params[d.param_id] = d;
+        scheduleParamRender();
+      } else if (d.type === "param_ack") {
+        const ok = d.status === 0 || d.status === 1;
+        log(`PARAM_ACK #${d.param_id} = ${d.actual_value.toFixed(4)} [${d.status_name}]`, ok ? "ok" : "err");
+        if (params[d.param_id] && ok) {
+          params[d.param_id].current_val = d.actual_value;
+          updateParamRowInPlace(d.param_id);
+        }
+      } else if (d.type === "record") {
+        recording = d.recording;
+        const btn = document.getElementById("recBtn");
+        btn.classList.toggle("recording", recording);
+        document.getElementById("recBtnText").textContent = recording ? "停止录包" : "录包";
+        log(recording ? `开始录包: ${d.path}` : `录包已保存: ${d.path}`, "info");
+      } else if (d.type === "diff") {
+        document.getElementById("diffText").textContent = d.text;
+        document.getElementById("diffDlg").showModal();
+      } else if (d.type === "rs485_cfg_status") {
+        onRs485CfgStatus(d);
+      }
+    };
+
+    function connectSerial() {
+      const port = document.getElementById("portSelect").value;
+      if (port) send({ action: "connect_serial", port });
+    }
+    function connectBridge() {
+      const ws_url = document.getElementById("bridgeUrl").value.trim();
+      if (ws_url) send({ action: "connect_bridge", ws_url });
+    }
+    function connectReplay() {
+      const path = document.getElementById("replayPath").value.trim();
+      if (path) send({ action: "connect_replay", path });
+    }
+    function updateRate() {
+      send({
+        action: "set_telem_hz",
+        telem_hz: Number(document.getElementById("hzSelect").value),
+        mute_text: document.getElementById("muteCheck").checked,
+      });
+    }
+    function toggleRecord() {
+      send({ action: recording ? "stop_record" : "start_record" });
+    }
+    function resetParams() {
+      if (confirm("确认将全部白名单参数恢复为 dart_params.hpp 默认值？")) {
+        send({ action: "param_reset" });
+      }
+    }
+    function copyDiff() {
+      const text = document.getElementById("diffText").textContent;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => log("已复制 dart_params.hpp 差异摘要", "ok"));
+      }
+    }
+
+    const RS485_BAUD_MAP = { 0: "4800", 1: "9600", 2: "19200", 3: "38400", 4: "57600", 5: "115200" };
+    const RS485_SPEED_MAP = { 0: "10 Hz", 1: "20 Hz", 2: "80 Hz" };
+    let pendingRs485Baud = null;
+
+    function confirmRs485Baud(targetCode) {
+      pendingActuatorLock = null;
+      pendingConfirm = null;
+      pendingRs485Baud = targetCode;
+      const baudName = RS485_BAUD_MAP[targetCode] || targetCode;
+      document.getElementById("confirmTitle").textContent = "RS485 广播迁移波特率确认";
+      document.getElementById("confirmText").textContent =
+        `确认将双站 RS485 拉力变送器广播迁移至 ${baudName} bps？请确保整车处于 Powerless 态且变送器刚上电在 30 秒窗口内。`;
+      document.getElementById("confirmDlg").showModal();
+    }
+
+    function onRs485CfgStatus(d) {
+      const ok = d.status === 0;
+      const pill = document.getElementById("rs485StatusPill");
+      pill.textContent = d.status_name;
+      pill.className = "pill " + (ok ? "ok" : d.status === 5 || d.status === 4 ? "warn" : "danger");
+
+      if (d.active_baud || d.active_baud_code !== 0xff) {
+        document.getElementById("rs485ActiveBaud").textContent =
+          d.active_baud ? `${d.active_baud} bps (code ${d.active_baud_code})` : `未知 (0x${d.active_baud_code.toString(16)})`;
+      }
+
+      log(`RS485_CFG_STATUS op=0x${d.op_type.toString(16)} status=${d.status_name} baud=${d.active_baud || d.active_baud_code}`, ok ? "ok" : "warn");
+      if (d.status === 1 || d.status === 2 || d.status === 3) {
+        return;
+      }
+
+      const mixEl = document.getElementById("rs485Mixed");
+      mixEl.textContent = d.mixed_baud ? "混速！请重试迁移或回退" : "正常";
+      mixEl.style.color = d.mixed_baud ? "#fbbf24" : "var(--up-text)";
+
+      const fillStation = (prefix, st) => {
+        if (!st || !st.online) {
+          document.getElementById(`${prefix}Baud`).textContent = "离线";
+          document.getElementById(`${prefix}Speed`).textContent = "-";
+          document.getElementById(`${prefix}Filter`).textContent = "-";
+          document.getElementById(`${prefix}Zero`).textContent = "-";
+          document.getElementById(`${prefix}Dp`).textContent = "-";
+          document.getElementById(`${prefix}Raw`).textContent = "-";
+          return;
+        }
+        const bStr = RS485_BAUD_MAP[st.baud_code] || `code=${st.baud_code}`;
+        document.getElementById(`${prefix}Baud`).textContent = `在线 · ${bStr}`;
+        document.getElementById(`${prefix}Speed`).textContent = RS485_SPEED_MAP[st.ad_speed] || st.ad_speed;
+        document.getElementById(`${prefix}Filter`).textContent = `${st.filter}`;
+        document.getElementById(`${prefix}Zero`).textContent = `${st.zero_track}`;
+        document.getElementById(`${prefix}Dp`).textContent = `${st.decimal_point}`;
+        document.getElementById(`${prefix}Raw`).textContent = `${st.raw}`;
+      };
+      fillStation("rs485L", d.left);
+      fillStation("rs485R", d.right);
+    }
+
+    function onTelemetryFast(d) {
+      document.getElementById("bMode").innerHTML = `Mode <strong>${MODES[d.mode] || d.mode}</strong>`;
+
+      const bf = document.getElementById("bFault");
+      bf.innerHTML = `Fault <strong>${d.fault}</strong>`;
+      bf.className = "pill " + (d.fault === 0 ? "ok" : "danger");
+
+      const blatch = document.getElementById("bLatch");
+      blatch.innerHTML = `Latch <strong>${LATCH[d.latch_state] || d.latch_state}</strong>`;
+      blatch.className = "pill " + (d.latch_state === 1 ? "ok" : "");
+
+      const hold = (d.safety_flags & 1) !== 0;
+      const bh = document.getElementById("bHold");
+      bh.innerHTML = `HOLD <strong>${hold ? "ACTIVE" : "NO"}</strong>`;
+      bh.className = "pill " + (hold ? "warn" : "");
+
+      document.getElementById("bTick").innerHTML = `Tick <strong>${d.tick_avg_us}/${d.tick_max_us} us</strong>`;
+      const bl = document.getElementById("bLate");
+      bl.innerHTML = `Late <strong>${d.late_wakes}</strong>`;
+      bl.className = "pill " + (d.late_wakes > 0 ? "warn" : "");
+
+      document.getElementById("bRs485").innerHTML =
+        `RS485 <strong>${d.rs485_l_force_n.toFixed(1)} / ${d.rs485_r_force_n.toFixed(1)} N</strong>`;
+
+      // 实时遥测数值表更新
+      document.getElementById("tvSlLPos").textContent = `${d.slider_l_pos.toFixed(4)} m`;
+      document.getElementById("tvSlRPos").textContent = `${d.slider_r_pos.toFixed(4)} m`;
+      document.getElementById("tvSlLVel").textContent = `${d.slider_l_vel.toFixed(2)}`;
+      document.getElementById("tvSlRVel").textContent = `${d.slider_r_vel.toFixed(2)}`;
+      document.getElementById("tvSlLCmd").textContent = `${d.slider_l_cmd}`;
+      document.getElementById("tvSlRCmd").textContent = `${d.slider_r_cmd}`;
+
+      document.getElementById("tvPiPos").textContent = `${d.pitch_pos.toFixed(4)} m`;
+      document.getElementById("tvPiTgt").textContent = `${d.pitch_target.toFixed(4)} m`;
+      document.getElementById("tvPiVC").textContent = `${d.pitch_vel.toFixed(1)} / ${d.pitch_cmd}`;
+      document.getElementById("tvYawPos").textContent = `${d.yaw_pos.toFixed(3)} rad`;
+      document.getElementById("tvYawTgt").textContent = `${d.yaw_target.toFixed(3)} rad`;
+      document.getElementById("tvYawVC").textContent = `${d.yaw_vel.toFixed(1)} / ${d.yaw_cmd}`;
+      document.getElementById("tvArmPos").textContent = `${d.arm_pos.toFixed(3)} rad`;
+      document.getElementById("tvArmCT").textContent = `${d.arm_cmd} / ${d.arm_temp}°C`;
+
+      document.getElementById("tvRsLF").textContent = `${d.rs485_l_force_n.toFixed(1)} N`;
+      document.getElementById("tvRsRF").textContent = `${d.rs485_r_force_n.toFixed(1)} N`;
+      document.getElementById("tvRsLRaw").textContent = `${d.rs485_l_raw}`;
+      document.getElementById("tvRsRRaw").textContent = `${d.rs485_r_raw}`;
+
+      document.getElementById("tvRcLX").textContent = d.rc_left_x.toFixed(2);
+      document.getElementById("tvRcRY").textContent = d.rc_right_y.toFixed(2);
+      document.getElementById("tvRcWh").textContent = d.rc_wheel.toFixed(2);
+      document.getElementById("tvRcSw").textContent = `0x${d.rc_switches.toString(16)}`;
+      document.getElementById("tvHomed").textContent = `0x${d.homed_mask.toString(16)}`;
+      document.getElementById("tvOnline").textContent = `0x${d.online_mask.toString(16)}`;
+
+      twin.updateOverlay(d);
+      scope.push(d);
+    }
+
+    function submitParam(pid, newVal) {
+      const p = params[pid];
+      if (!p || Number.isNaN(newVal)) return;
+      const base = Math.abs(p.current_val) > 1e-6 ? Math.abs(p.current_val) : Math.abs(p.default_val);
+      if (base > 1e-6 && Math.abs(newVal - p.current_val) / base > 0.5) {
+        pendingRs485Baud = null;
+        pendingConfirm = { pid, newVal };
+        pendingActuatorLock = null;
+        document.getElementById("confirmTitle").textContent = "高幅参数修改确认";
+        document.getElementById("confirmText").textContent =
+          `参数 ${p.name} 将从 ${p.current_val.toFixed(4)} 修改为 ${newVal.toFixed(4)}（幅度超过 50%），确认下发？`;
+        document.getElementById("confirmDlg").showModal();
+        return;
+      }
+      send({ action: "param_set", param_id: pid, value: newVal });
+    }
+
+    document.getElementById("confirmDlg").addEventListener("cancel", () => {
+      pendingActuatorLock = null;
+      pendingConfirm = null;
+      pendingRs485Baud = null;
+    });
+
+    function closeConfirm(ok) {
+      document.getElementById("confirmDlg").close();
+      if (ok && pendingActuatorLock !== null) {
+        send({action:'actuator_cmd',target:2,op:1,value:pendingActuatorLock,speed:0});
+      }
+      pendingActuatorLock = null;
+      if (ok && pendingConfirm) {
+        send({ action: "param_set", param_id: pendingConfirm.pid, value: pendingConfirm.newVal });
+      }
+      if (ok && pendingRs485Baud !== null) {
+        send({ action: "rs485_baud_migrate", target_baud_code: pendingRs485Baud });
+      }
+      pendingConfirm = null;
+      pendingRs485Baud = null;
+    }
+
+    function toggleDirtyOnly() {
+      dirtyOnly = !dirtyOnly;
+      document.getElementById("btnDirtyOnly").classList.toggle("active", dirtyOnly);
+      renderParams();
+    }
+
+    function classifyParamGroup(name) {
+      const lower = name.toLowerCase();
+      if (lower.includes("slider")) return "Slider 滑块";
+      if (lower.includes("pitch")) return "Pitch 俯仰";
+      if (lower.includes("yaw")) return "Yaw 偏航";
+      if (lower.includes("arm")) return "Arm 摆臂";
+      return "Servo / 其他";
+    }
+
+    function isParamDirty(p) {
+      return Math.abs(p.current_val - p.default_val) > 1e-6;
+    }
+
+    function updateDirtyBadge() {
+      const count = Object.values(params).filter(isParamDirty).length;
+      const badge = document.getElementById("dirtyCount");
+      badge.textContent = count;
+      badge.classList.toggle("dirty", count > 0);
+    }
+
+    function clearParams() {
+      Object.keys(params).forEach((k) => delete params[k]);
+      if (paramRenderTimer) {
+        clearTimeout(paramRenderTimer);
+        paramRenderTimer = null;
+      }
+      renderParams();
+    }
+
+    function refreshParamList() {
+      clearParams();
+      send({ action: "param_list" });
+    }
+
+    function scheduleParamRender() {
+      if (paramRenderTimer) clearTimeout(paramRenderTimer);
+      paramRenderTimer = setTimeout(() => {
+        paramRenderTimer = null;
+        renderParams();
+      }, 40);
+    }
+
+    function updateParamRowInPlace(pid) {
+      updateDirtyBadge();
+      const p = params[pid];
+      if (!p || dirtyOnly) {
+        const box = document.getElementById("paramList");
+        const prevScroll = box ? box.scrollTop : 0;
+        renderParams();
+        if (box) box.scrollTop = prevScroll;
+        return;
+      }
+      const row = document.querySelector(`.param-row[data-pid="${pid}"]`);
+      if (!row) {
+        renderParams();
+        return;
+      }
+      row.classList.toggle("dirty", isParamDirty(p));
+      const rangeEl = row.querySelector('input[type="range"]');
+      const numEl = row.querySelector('input[type="number"]');
+      if (rangeEl) rangeEl.value = p.current_val;
+      if (numEl) numEl.value = p.current_val.toFixed(4);
+
+      // 同步刷新所在分组头的"已改"计数
+      const grp = row.closest(".param-group");
+      if (grp) {
+        const gName = grp.getAttribute("data-group");
+        const dirtyInGroup = Object.values(params).filter(
+          (item) => classifyParamGroup(item.name) === gName && isParamDirty(item)
+        ).length;
+        const dirtySpan = grp.querySelector(".group-dirty-count");
+        if (dirtySpan) {
+          dirtySpan.textContent = dirtyInGroup ? `${dirtyInGroup} 已改` : "";
+        }
+      }
+    }
+
+    function renderParams() {
+      updateDirtyBadge();
+      const box = document.getElementById("paramList");
+      const query = document.getElementById("paramFilter").value.trim().toLowerCase();
+      const all = Object.values(params).sort((a, b) => a.param_id - b.param_id);
+
+      if (!all.length) {
+        box.innerHTML = `<div class="param-empty">连接 C 板串口或桥接后自动加载白名单参数（仅修改 RAM，断电恢复默认）</div>`;
+        return;
+      }
+
+      const filtered = all.filter((p) => {
+        if (dirtyOnly && !isParamDirty(p)) return false;
+        if (query && !p.name.toLowerCase().includes(query)) return false;
+        return true;
+      });
+
+      if (!filtered.length) {
+        box.innerHTML = `<div class="param-empty">无匹配参数</div>`;
+        return;
+      }
+
+      const groupOrder = ["Slider 滑块", "Pitch 俯仰", "Yaw 偏航", "Arm 摆臂", "Servo / 其他"];
+      const grouped = new Map();
+      groupOrder.forEach((g) => grouped.set(g, []));
+      filtered.forEach((p) => {
+        const g = classifyParamGroup(p.name);
+        if (!grouped.has(g)) grouped.set(g, []);
+        grouped.get(g).push(p);
+      });
+
+      box.innerHTML = "";
+      grouped.forEach((items, groupName) => {
+        if (!items.length) return;
+        const dirtyInGroup = items.filter(isParamDirty).length;
+        const grp = document.createElement("div");
+        grp.className = "param-group" + (collapsedGroups.has(groupName) ? " collapsed" : "");
+        grp.setAttribute("data-group", groupName);
+
+        const head = document.createElement("div");
+        head.className = "param-group-head";
+        head.innerHTML = `
+          <span>${groupName}</span>
+          <span class="param-group-meta">
+            <span class="group-dirty-count" style="color:#fbbf24">${dirtyInGroup ? `${dirtyInGroup} 已改` : ""}</span>
+            <span>${items.length} 项</span>
+          </span>`;
+        head.onclick = () => {
+          if (collapsedGroups.has(groupName)) collapsedGroups.delete(groupName);
+          else collapsedGroups.add(groupName);
+          grp.classList.toggle("collapsed");
+        };
+
+        const body = document.createElement("div");
+        body.className = "param-group-body";
+
+        items.forEach((p) => {
+          const row = document.createElement("div");
+          row.className = "param-row" + (isParamDirty(p) ? " dirty" : "");
+          row.setAttribute("data-pid", p.param_id);
+          const step = Math.max((p.max_val - p.min_val) / 200, 1e-6);
+          row.innerHTML = `
+            <div class="param-row-top">
+              <div class="param-name-wrap">
+                <span class="dirty-dot" title="已偏离默认值"></span>
+                <span class="param-name" title="${p.name} (范围 ${p.min_val} ~ ${p.max_val})">${p.name}</span>
+              </div>
+              <span class="param-def" title="dart_params.hpp 默认值">def ${p.default_val.toFixed(4)}</span>
+            </div>
+            <div class="param-row-ctrl">
+              <input type="range" min="${p.min_val}" max="${p.max_val}" step="${step}" value="${p.current_val}" />
+              <input type="number" step="any" value="${p.current_val.toFixed(4)}" />
+              <button class="sm primary">下发</button>
+              <button class="icon-btn ghost btn-reset-one" title="恢复该参数默认值">↺</button>
+            </div>`;
+          const rangeEl = row.querySelector('input[type="range"]');
+          const numEl = row.querySelector('input[type="number"]');
+          const sendBtn = row.querySelector("button.primary");
+          const resetBtn = row.querySelector(".btn-reset-one");
+
+          const parseInputVal = () => {
+            const raw = numEl.value.trim();
+            if (raw === "") return null;
+            const v = Number(raw);
+            return Number.isFinite(v) ? v : null;
+          };
+
+          rangeEl.addEventListener("input", () => {
+            numEl.value = Number(rangeEl.value).toFixed(4);
+          });
+          numEl.addEventListener("input", () => {
+            const v = parseInputVal();
+            if (v !== null) rangeEl.value = v;
+          });
+          numEl.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              const v = parseInputVal();
+              if (v !== null) submitParam(p.param_id, v);
+            }
+          });
+          sendBtn.onclick = () => {
+            const v = parseInputVal();
+            if (v !== null) submitParam(p.param_id, v);
+          };
+          resetBtn.onclick = () => submitParam(p.param_id, p.default_val);
+
+          body.appendChild(row);
+        });
+
+        grp.appendChild(head);
+        grp.appendChild(body);
+        box.appendChild(grp);
+      });
+    }
+    let actuatorTelemetry = null;
+    const actTab = document.createElement('button'); actTab.className='tab-btn'; actTab.dataset.tab='actuators'; actTab.textContent='执行器控制'; actTab.onclick=()=>switchRightTab('actuators'); document.querySelector('.tab-bar').appendChild(actTab);
+    function releaseActuators() { send({action:'actuator_release_all'}); }
+    document.addEventListener('keydown', e => { if(e.code==='Space' && !e.repeat && !e.target.closest('input,textarea,select,[contenteditable=true]') && !document.querySelector('dialog[open]')) {e.preventDefault();releaseActuators();} });
+    function actuatorSend(target) {
+      const id=target===1?'actArm':target===2?'actLock':'actCrank'; const input=document.getElementById(id); const value=Number(input.value);
+      if(!input.checkValidity() || !Number.isFinite(value) || !actuatorTelemetry) {log('目标越界或无遥测','err');return;}
+      send({action:'actuator_cmd',target,op:1,value:target===1?value*Math.PI/180:value,speed:target===1?Number(document.getElementById('actArmSpeed').value)*Math.PI/180:0});
+    }
+    function confirmActuatorLock() {
+      pendingConfirm=null; pendingRs485Baud=null;
+      const input = document.getElementById('actLock');
+      if (!input.checkValidity() || !Number.isFinite(Number(input.value))) return;
+      pendingActuatorLock = Number(input.value);
+      document.getElementById('confirmTitle').textContent = '锁止舵机脉宽确认';
+      document.getElementById('confirmText').textContent = `确认下发 ${pendingActuatorLock} µs？开锁可能释放机构。`;
+      document.getElementById('confirmDlg').showModal();
+    }
+    function actButtons(container,id,values,relative) { for(const value of values){const b=document.createElement('button');b.textContent=(relative&&value>0?'+':'')+value;b.onclick=()=>{const i=document.getElementById(id);i.value=relative?Number(i.value)+value:value;const r=document.getElementById(id+'Range');if(r)r.value=i.value;};document.getElementById(container).appendChild(b);} }
+    actButtons('actArmSteps','actArm',[-2,-0.5,0.5,2],true); actButtons('actArmPresets','actArm',[-37.92,-36.16,0,36.16,46.7],false);
+    actButtons('actCrankSteps','actCrank',[-50,-10,10,50],true);actButtons('actCrankPresets','actCrank',[2500,1575,1522,1463],false);
+    for(const name of ['收起','左取','右取','放镖']){const row=document.createElement('p');const b=document.createElement('button');const text=document.createElement('span');text.textContent=name+': —';b.textContent='抓拍'+name;b.onclick=()=>{text.textContent=name+': '+(actuatorTelemetry?.crank_pulse_us||0)+' µs';};row.append(b,text);document.getElementById('actNotes').appendChild(row);}
+    const extraTelem=document.createElement('p');document.getElementById('tabTelem').appendChild(extraTelem);
+    function updateActuators(d){actuatorTelemetry=d;const flags=d.actuator_flags||0;document.getElementById('actSafety').textContent=`模式 ${d.mode} / 故障 ${d.fault} / 租约 ${d.actuator_lease_mask||0}；仅手动、遥控在线、空闲允许控制，遥控优先。`;
+      document.getElementById('actArmState').textContent=`当前 ${(d.arm_pos*180/Math.PI).toFixed(2)}° / 目标 ${((d.arm_target_rad||0)*180/Math.PI).toFixed(2)}° / Raw ${d.arm_raw||0} / 电流 ${d.arm_cmd} / ${d.arm_temp}°C / ${flags&4?'堵转限流':'正常'}`;
+      document.getElementById('actCrankMode').textContent=flags&1?'[R] 原始模式 (500~2500 µs)':'已标定 (500~2500 µs)'; document.getElementById('actCrank').min=500;document.getElementById('actCrankRange').min=500;
+      document.getElementById('actCrankState').textContent=`当前 ${d.crank_pulse_us||0} µs`;document.getElementById('actLockState').textContent=`当前 ${d.lock_pulse_us||0} µs / Latch ${d.latch_state}`;document.getElementById('actLock').min=flags&2?1469:1500;document.getElementById('actLock').max=flags&2?2166:2000;
+      extraTelem.textContent=`Arm Raw ${d.arm_raw||0} / Lock ${d.lock_pulse_us||0} µs / Crank ${d.crank_pulse_us||0} µs`;
+    }
+  </script>
+</body>
+</html>

@@ -15,12 +15,15 @@ from tools.dart_studio.protocol import (  # noqa: E402
     ParamInfo,
     Rs485CfgStatusCode,
     build_studio_frame,
+    build_vision_frame,
     decode_hello_ack,
     decode_param_ack,
     decode_param_info,
     decode_rs485_cfg_status,
     decode_telemetry_event,
     decode_telemetry_fast,
+    decode_telemetry_vision,
+    decode_vision_frame,
     encode_hello_heartbeat,
     encode_param_set,
     encode_rs485_baud_migrate,
@@ -180,6 +183,88 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(st.left.addr, 2)
         self.assertEqual(st.left.baud_code, 1)
         self.assertEqual(st.left.raw, 456)
+
+    def test_vision_frame_vectors(self) -> None:
+        ex1 = bytes.fromhex("A5 01 C2 B8 32 3D 01 00 00 12 34 56 64 00 9A 8A")
+        ex1_literal = bytes.fromhex("A5 01 5F B5 32 3D 01 00 00 12 34 56 64 00 8F 74")
+        ex2 = bytes.fromhex("A5 00 00 00 00 00 00 00 00 12 34 56 00 00 58 87")
+
+        f1 = decode_vision_frame(ex1)
+        self.assertEqual(
+            (f1.state, f1.direction, f1.distance_mode, f1.timestamp_ms, f1.t_offset_ms),
+            (1, 1, 0, 0x56341200, 100),
+        )
+        self.assertAlmostEqual(f1.yaw_rad, 0.04363323, places=7)
+        self.assertEqual(
+            build_vision_frame(f1.state, f1.yaw_rad, f1.direction, f1.distance_mode,
+                               f1.timestamp_ms, f1.t_offset_ms),
+            ex1,
+        )
+
+        lit = decode_vision_frame(ex1_literal)
+        self.assertAlmostEqual(lit.yaw_rad, 0.04363, places=6)
+        self.assertEqual(build_vision_frame(1, 0.04363, 1, 0, 0x56341200, 100), ex1_literal)
+
+        f2 = decode_vision_frame(ex2)
+        self.assertEqual(
+            (f2.state, f2.yaw_rad, f2.direction, f2.distance_mode, f2.timestamp_ms, f2.t_offset_ms),
+            (0, 0.0, 0, 0, 0x56341200, 0),
+        )
+        self.assertEqual(build_vision_frame(0, 0.0, 0, 0, 0x56341200, 0), ex2)
+
+        def raw(state=1, yaw=0.0, direction=0, distance=0, ts=0, toff=0) -> bytes:
+            body = struct.pack("<BBfBBLH", 0xA5, state, yaw, direction, distance, ts, toff)
+            return body + struct.pack("<H", modbus_crc16(body))
+
+        bad_frames = [
+            ex1[:14] + bytes([ex1[14] ^ 0x01]) + ex1[15:],
+            ex1[:15] + bytes([ex1[15] ^ 0x80]),
+            raw()[:15] + b"\x00",
+            raw(state=2),
+            raw(direction=3),
+            raw(distance=3),
+            raw(yaw=float("nan")),
+            raw(yaw=float("inf")),
+            raw(yaw=3.5),
+            raw(yaw=-3.5),
+            ex1[:15],
+            ex1 + b"\x00",
+        ]
+        for bad in bad_frames:
+            with self.assertRaises(ValueError):
+                decode_vision_frame(bad)
+        for bad_args in ((2, 0.0, 0, 0), (1, float("nan"), 0, 0), (1, 0.0, 3, 0), (1, 0.0, 0, 3), (1, 4.0, 0, 0)):
+            with self.assertRaises(ValueError):
+                build_vision_frame(*bad_args)
+
+    def test_telemetry_vision_decode(self) -> None:
+        payload = struct.pack(
+            "<IfIHHHHHBBBB",
+            0x11223344, 0.5, 0x55667788, 0x1234, 0x0102, 0x0304, 0x0506, 0x0708,
+            0x0F, 1, 2, 1,
+        )
+        self.assertEqual(len(payload), 26)
+        tv = decode_telemetry_vision(payload)
+        self.assertEqual(tv.board_ms, 0x11223344)
+        self.assertAlmostEqual(tv.yaw_rad, 0.5)
+        self.assertEqual(
+            (tv.vision_ts_ms, tv.t_offset_ms, tv.age_ms, tv.rx_ok, tv.rx_invalid, tv.rx_crc_errors,
+             tv.flags, tv.state, tv.direction, tv.distance_mode),
+            (0x55667788, 0x1234, 0x0102, 0x0304, 0x0506, 0x0708, 0x0F, 1, 2, 1),
+        )
+        self.assertTrue(tv.online and tv.ever_seen and tv.has_target and tv.dir_sign_mismatch)
+        for bit, attr in ((0x01, "online"), (0x02, "ever_seen"), (0x04, "has_target"), (0x08, "dir_sign_mismatch")):
+            single = bytearray(payload)
+            single[22] = bit
+            obj = decode_telemetry_vision(bytes(single))
+            self.assertTrue(getattr(obj, attr))
+            for other in ("online", "ever_seen", "has_target", "dir_sign_mismatch"):
+                if other != attr:
+                    self.assertFalse(getattr(obj, other))
+        with self.assertRaises(ValueError):
+            decode_telemetry_vision(payload[:25])
+        with self.assertRaises(ValueError):
+            decode_telemetry_vision(b"")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,8 @@ from .protocol import (
     ACK_STATUS_NAMES,
     RS485_BAUD_RATES,
     RS485_CFG_STATUS_NAMES,
+    VISION_DIRECTION_NAMES,
+    VISION_DISTANCE_NAMES,
     MsgType,
     ParamInfo,
     StudioFrame,
@@ -31,6 +33,7 @@ from .protocol import (
     decode_rs485_cfg_status,
     decode_telemetry_event,
     decode_telemetry_fast,
+    decode_telemetry_vision,
     decode_actuator_ack,
     encode_hello_heartbeat,
     encode_actuator_cmd,
@@ -303,6 +306,19 @@ class StudioEngine:
         elif sf.msg_type == MsgType.TELEMETRY_EVENT and len(sf.payload) >= 50:
             evt = decode_telemetry_event(sf.payload)
             await self.broadcast({"type": "telemetry_event", **dataclasses.asdict(evt)})
+        elif sf.msg_type == MsgType.TELEMETRY_VISION and len(sf.payload) >= 26:
+            tv = decode_telemetry_vision(sf.payload)
+            await self.broadcast({
+                "type": "telemetry_vision",
+                **dataclasses.asdict(tv),
+                "yaw_deg": math.degrees(tv.yaw_rad),
+                "online": tv.online,
+                "ever_seen": tv.ever_seen,
+                "has_target": tv.has_target,
+                "dir_sign_mismatch": tv.dir_sign_mismatch,
+                "direction_name": VISION_DIRECTION_NAMES.get(tv.direction, str(tv.direction)),
+                "distance_name": VISION_DISTANCE_NAMES.get(tv.distance_mode, str(tv.distance_mode)),
+            })
         elif sf.msg_type == MsgType.PARAM_INFO and len(sf.payload) >= 46:
             pi = decode_param_info(sf.payload)
             self.params[pi.param_id] = pi

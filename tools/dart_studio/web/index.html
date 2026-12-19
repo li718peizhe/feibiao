@@ -71,6 +71,7 @@
         <span class="pill" id="bStep">Step <strong>-</strong></span>
       </div>
       <div class="status-group">
+        <span class="pill" id="bVision">VIS 离线</span>
         <span class="pill" id="bRs485">RS485 <strong>- / - N</strong></span>
         <span class="pill" id="bTick">Tick <strong>-/- us</strong></span>
         <span class="pill" id="bLate">Late <strong>0</strong></span>
@@ -124,6 +125,7 @@
               <div class="seg-group">
                 <button class="seg-btn active" id="btnScopePos" onclick="switchScopePreset('pos')">位置 / 拉力</button>
                 <button class="seg-btn" id="btnScopeVel" onclick="switchScopePreset('vel')">速度 / 电流</button>
+                <button class="seg-btn" id="btnScopeVis" onclick="switchScopePreset('vis')">视觉 / Yaw</button>
               </div>
               <button class="sm" id="btnScopePause" onclick="toggleScopePause()">冻结</button>
               <button class="sm" onclick="scope.clear()">清空</button>
@@ -265,6 +267,20 @@
                   <div class="telem-kv"><span class="telem-k">Online Mask</span><span class="telem-v" id="tvOnline">-</span></div>
                 </div>
               </div>
+
+              <div class="telem-card" id="visCard">
+                <div class="telem-card-head">视觉输入 (0xA5)</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">状态</span><span class="telem-v" id="tvVisState">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">Yaw</span><span class="telem-v" id="tvVisYaw">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">方向</span><span class="telem-v" id="tvVisDir">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">距离模式</span><span class="telem-v" id="tvVisDist">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">vision_ts_ms</span><span class="telem-v" id="tvVisTs">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">t_offset</span><span class="telem-v" id="tvVisToff">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">age</span><span class="telem-v" id="tvVisAge">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">ok / invalid / crc_err</span><span class="telem-v" id="tvVisStat">-</span></div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -386,6 +402,8 @@
     let dirtyOnly = false;
     let logTotal = 0;
     let paramRenderTimer = null;
+    let lastFastTelemetry = null;
+    let lastVisionSample = { vis_yaw_deg: 0, vis_t_offset_ms: 0, vis_age_ms: 65535, yaw_pos: 0 };
 
     const MODES = ["Powerless", "Manual", "Automatic"];
     const LATCH = ["Unknown", "Latched", "Released"];
@@ -456,6 +474,36 @@
           ],
         },
       ],
+      vis: [
+        {
+          canvasId: "cvsSlider", badgeId: "dirSlider", titleId: "title0", legendId: "leg0",
+          title: "视觉 Yaw (°)", minSpan: 1.0, deadband: 0.2, decimals: 2,
+          series: [
+            { key: "vis_yaw_deg", color: "#38bdf8", label: "vis yaw", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsPitch", badgeId: "dirPitch", titleId: "title1", legendId: "leg1",
+          title: "视觉 t_offset (ms)", minSpan: 10.0, deadband: 1.0, decimals: 0,
+          series: [
+            { key: "vis_t_offset_ms", color: "#34d399", label: "t_off", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsYaw", badgeId: "dirYaw", titleId: "title2", legendId: "leg2",
+          title: "视觉 age (ms)", minSpan: 50.0, deadband: 2.0, decimals: 0,
+          series: [
+            { key: "vis_age_ms", color: "#fbbf24", label: "age", dir: 1 },
+          ],
+        },
+        {
+          canvasId: "cvsForce", badgeId: "dirForce", titleId: "title3", legendId: "leg3",
+          title: "Yaw Pos (rad)", minSpan: 0.5, deadband: 0.02, decimals: 3,
+          series: [
+            { key: "yaw_pos", color: "#fb923c", label: "yaw pos", dir: 1 },
+          ],
+        },
+      ],
     };
 
     function log(msg, level = "info") {
@@ -509,6 +557,7 @@
     function switchScopePreset(key) {
       document.getElementById("btnScopePos").classList.toggle("active", key === "pos");
       document.getElementById("btnScopeVel").classList.toggle("active", key === "vel");
+      document.getElementById("btnScopeVis").classList.toggle("active", key === "vis");
       scope.setConfigs(SCOPE_PRESETS[key]);
     }
 
@@ -567,6 +616,7 @@
       badge.textContent = "未连接";
       badge.className = "pill";
       document.getElementById("brandDot").classList.remove("online");
+      resetVisionUI();
     };
     ws.onmessage = (ev) => {
       const d = JSON.parse(ev.data);
@@ -595,6 +645,7 @@
         b.className = "pill " + (d.connected ? "ok" : "");
         document.getElementById("brandDot").classList.toggle("online", !!d.connected);
         clearParams();
+        if (!d.connected) resetVisionUI();
         log(b.textContent, d.connected ? "ok" : "warn");
       } else if (d.type === "hello_ack") {
         if (d.schema_changed) clearParams();
@@ -606,6 +657,8 @@
         log(`执行器 ${d.target}: ${['Ok','NotInstalled','ForbiddenMode','OutOfRange','SafetyBlocked','PreemptedByRemote'][d.status] || d.status}`, d.status === 0 ? 'ok' : 'warn');
       } else if (d.type === "telemetry_event") {
         document.getElementById("bStep").innerHTML = `Step <strong>${d.step_name} (${d.darts_remaining})</strong>`;
+      } else if (d.type === "telemetry_vision") {
+        onTelemetryVision(d);
       } else if (d.type === "param_info") {
         params[d.param_id] = d;
         scheduleParamRender();
@@ -774,8 +827,53 @@
       document.getElementById("tvHomed").textContent = `0x${d.homed_mask.toString(16)}`;
       document.getElementById("tvOnline").textContent = `0x${d.online_mask.toString(16)}`;
 
+      lastFastTelemetry = d;
       twin.updateOverlay(d);
-      scope.push(d);
+      scope.push(Object.assign({}, d, lastVisionSample));
+    }
+
+    function resetVisionUI() {
+      lastFastTelemetry = null;
+      lastVisionSample = { vis_yaw_deg: 0, vis_t_offset_ms: 0, vis_age_ms: 65535, yaw_pos: 0 };
+      const p = document.getElementById("bVision");
+      if (p) { p.textContent = "VIS 离线"; p.className = "pill"; }
+      const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+      set("tvVisState", "-"); set("tvVisYaw", "-"); set("tvVisDir", "-"); set("tvVisDist", "-");
+      set("tvVisTs", "-"); set("tvVisToff", "-"); set("tvVisAge", "-"); set("tvVisStat", "-");
+    }
+
+    function onTelemetryVision(d) {
+      const pill = document.getElementById("bVision");
+      if (!d.online) {
+        pill.textContent = "VIS 离线";
+        pill.className = "pill";
+      } else if (!d.has_target) {
+        pill.textContent = "VIS 无目标";
+        pill.className = "pill ok";
+      } else {
+        const sign = d.yaw_deg >= 0 ? "+" : "";
+        pill.textContent = `VIS 锁定 ${sign}${d.yaw_deg.toFixed(2)}°${d.dir_sign_mismatch ? " !符号" : ""}`;
+        pill.className = "pill " + (d.dir_sign_mismatch ? "warn" : "ok");
+      }
+      const stateText = !d.online ? "离线" : d.has_target ? "在线 · 锁定" : "在线 · 无目标";
+      document.getElementById("tvVisState").textContent = stateText + (d.ever_seen ? "" : " (从未收到)");
+      document.getElementById("tvVisYaw").textContent = `${d.yaw_rad.toFixed(4)} rad / ${d.yaw_deg.toFixed(2)}°`;
+      document.getElementById("tvVisDir").textContent =
+        `${d.direction_name} (${d.direction})${d.dir_sign_mismatch ? " !符号矛盾" : ""}`;
+      document.getElementById("tvVisDist").textContent = `${d.distance_name} (${d.distance_mode})`;
+      document.getElementById("tvVisTs").textContent = `${d.vision_ts_ms} ms`;
+      document.getElementById("tvVisToff").textContent = `${d.t_offset_ms} ms`;
+      document.getElementById("tvVisAge").textContent = d.age_ms === 65535 ? "— (未收到)" : `${d.age_ms} ms`;
+      document.getElementById("tvVisStat").textContent = `${d.rx_ok} / ${d.rx_invalid} / ${d.rx_crc_errors}`;
+      lastVisionSample = {
+        vis_yaw_deg: d.yaw_deg,
+        vis_t_offset_ms: d.t_offset_ms,
+        vis_age_ms: d.age_ms,
+        yaw_pos: lastFastTelemetry ? lastFastTelemetry.yaw_pos : 0,
+      };
+      if (lastFastTelemetry) {
+        scope.push(Object.assign({}, lastFastTelemetry, lastVisionSample));
+      }
     }
 
     function submitParam(pid, newVal) {

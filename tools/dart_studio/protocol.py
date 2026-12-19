@@ -1,6 +1,7 @@
 """DartStudio v1 二进制协议编解码与 0xAA55/0xA5 滑窗解析器（与固件 host_protocol.hpp/.cpp 对齐）。"""
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
@@ -10,6 +11,15 @@ STUDIO_MAGIC = b"\xAA\x55"
 STUDIO_VERSION = 0x01
 VISION_MAGIC = 0xA5
 VISION_FRAME_SIZE = 16
+VISION_STATE_NONE = 0
+VISION_STATE_TARGET = 1
+VISION_DIRECTION_CENTER = 0
+VISION_DIRECTION_LEFT = 1
+VISION_DIRECTION_RIGHT = 2
+VISION_DIRECTION_NAMES = {0: "正对", 1: "左侧", 2: "右侧"}
+VISION_DISTANCE_NAMES = {0: "正常", 1: "近", 2: "远"}
+VISION_YAW_ABS_LIMIT = 3.141592653589793 + 1e-4
+VISION_TIMEOUT_MS = 200
 STUDIO_HEADER_SIZE = 6
 STUDIO_MAX_PAYLOAD = 112
 STUDIO_MAX_FRAME = STUDIO_HEADER_SIZE + STUDIO_MAX_PAYLOAD + 2
@@ -20,6 +30,7 @@ class MsgType(IntEnum):
     HELLO_ACK = 0x02
     TELEMETRY_FAST = 0x10
     TELEMETRY_EVENT = 0x11
+    TELEMETRY_VISION = 0x12
     PARAM_LIST = 0x20
     PARAM_GET = 0x21
     PARAM_SET = 0x22
@@ -244,6 +255,48 @@ class TelemetryEvent:
 
 
 @dataclass
+class VisionFrame:
+    state: int
+    yaw_rad: float
+    direction: int
+    distance_mode: int
+    timestamp_ms: int
+    t_offset_ms: int
+
+
+@dataclass
+class TelemetryVision:
+    board_ms: int
+    yaw_rad: float
+    vision_ts_ms: int
+    t_offset_ms: int
+    age_ms: int
+    rx_ok: int
+    rx_invalid: int
+    rx_crc_errors: int
+    flags: int
+    state: int
+    direction: int
+    distance_mode: int
+
+    @property
+    def online(self) -> bool:
+        return (self.flags & 0x01) != 0
+
+    @property
+    def ever_seen(self) -> bool:
+        return (self.flags & 0x02) != 0
+
+    @property
+    def has_target(self) -> bool:
+        return (self.flags & 0x04) != 0
+
+    @property
+    def dir_sign_mismatch(self) -> bool:
+        return (self.flags & 0x08) != 0
+
+
+@dataclass
 class ParamInfo:
     index: int
     total: int
@@ -388,6 +441,81 @@ def decode_telemetry_event(payload: bytes) -> TelemetryEvent:
     )
 
 
+_TELEMETRY_VISION_FMT = "<IfIHHHHHBBBB"
+
+
+def build_vision_frame(
+    state: int = 0,
+    yaw_rad: float = 0.0,
+    direction: int = 0,
+    distance_mode: int = 0,
+    timestamp_ms: int = 0,
+    t_offset_ms: int = 0,
+) -> bytes:
+    if state not in (0, 1):
+        raise ValueError(f"invalid vision state: {state}")
+    if direction not in (0, 1, 2):
+        raise ValueError(f"invalid vision direction: {direction}")
+    if distance_mode not in (0, 1, 2):
+        raise ValueError(f"invalid vision distance_mode: {distance_mode}")
+    if not math.isfinite(yaw_rad) or abs(yaw_rad) > VISION_YAW_ABS_LIMIT:
+        raise ValueError(f"invalid vision yaw: {yaw_rad}")
+    body = struct.pack(
+        "<BBfBBLH",
+        VISION_MAGIC,
+        state,
+        float(yaw_rad),
+        direction,
+        distance_mode,
+        int(timestamp_ms) & 0xFFFFFFFF,
+        int(t_offset_ms) & 0xFFFF,
+    )
+    if len(body) != VISION_FRAME_SIZE - 2:
+        raise ValueError("vision frame body must be 14 bytes")
+    return body + struct.pack("<H", modbus_crc16(body))
+
+
+def decode_vision_frame(raw: bytes) -> VisionFrame:
+    if len(raw) != VISION_FRAME_SIZE:
+        raise ValueError("vision frame must be 16 bytes")
+    if raw[0] != VISION_MAGIC:
+        raise ValueError("vision frame header mismatch")
+    expected = modbus_crc16(raw[: VISION_FRAME_SIZE - 2])
+    actual = struct.unpack_from("<H", raw, VISION_FRAME_SIZE - 2)[0]
+    if expected != actual:
+        raise ValueError("vision frame crc mismatch")
+    state, yaw_rad, direction, distance_mode, timestamp_ms, t_offset_ms = struct.unpack_from(
+        "<BfBBLH", raw, 1
+    )
+    if state not in (0, 1):
+        raise ValueError("vision frame state out of range")
+    if direction not in (0, 1, 2) or distance_mode not in (0, 1, 2):
+        raise ValueError("vision frame direction/distance_mode out of range")
+    if not math.isfinite(yaw_rad) or abs(yaw_rad) > VISION_YAW_ABS_LIMIT:
+        raise ValueError("vision frame yaw out of range")
+    return VisionFrame(state, yaw_rad, direction, distance_mode, timestamp_ms, t_offset_ms)
+
+
+def decode_telemetry_vision(payload: bytes) -> TelemetryVision:
+    if len(payload) < 26:
+        raise ValueError("telemetry vision payload too short")
+    vals = struct.unpack(_TELEMETRY_VISION_FMT, payload[:26])
+    return TelemetryVision(
+        board_ms=vals[0],
+        yaw_rad=vals[1],
+        vision_ts_ms=vals[2],
+        t_offset_ms=vals[3],
+        age_ms=vals[4],
+        rx_ok=vals[5],
+        rx_invalid=vals[6],
+        rx_crc_errors=vals[7],
+        flags=vals[8],
+        state=vals[9],
+        direction=vals[10],
+        distance_mode=vals[11],
+    )
+
+
 def decode_param_info(payload: bytes) -> ParamInfo:
     idx, total, pid, clamp, _res, mn, mx, df, cur, raw_name = struct.unpack(
         "<BBHBBffff24s", payload[:46]
@@ -452,6 +580,9 @@ class HostFrameParser:
         while self._buf:
             first = self._buf[0]
             if first == VISION_MAGIC:
+                if len(self._buf) >= 2 and self._buf[1] > 1:
+                    del self._buf[0]
+                    continue
                 if len(self._buf) < VISION_FRAME_SIZE:
                     break
                 frame = bytes(self._buf[:VISION_FRAME_SIZE])

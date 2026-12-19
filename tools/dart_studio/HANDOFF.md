@@ -10,8 +10,8 @@
 
 | 项 | 状态 |
 |---|---|
-| 上游 `li718peizhe/feibiao` main | `dc2ba04`（5k 只读显示、`f33cc9e` fake_vision、v1.1 协议与 5k 任务文档）+ 本次提交（BIAO 相机接入、代理与侧车重连修复） |
-| 小电脑 `~/feibiao` | 已同步到 `dc2ba04` 及本次提交；`BIAO/` 用 `.git/info/exclude` 排除，不随仓库走 |
+| 上游 `li718peizhe/feibiao` main | `c6f1689`（固件 5d–5k checkpoint，含 `vision_frame.*`）+ 本次提交（BIAO 相机接入、代理与侧车重连修复） |
+| 小电脑 `~/feibiao` | 已同步到 `c6f1689` 及本次提交；`BIAO/` 用 `.git/info/exclude` 排除，不随仓库走 |
 | BIAO 相机画面接入 DartStudio | **已实现并出帧**；默认 exposure=4000/gain=0 画面极暗（均值 16），50000/gain 10 均值 147 正常，现场待把曝光/增益写入 yaml |
 | 未提交改动 | 无（BIAO 适配 4 改 + 4 新、代理修复、侧车重连修复均已提交） |
 
@@ -125,11 +125,11 @@ mortar_vision_node                            tools/vision_ros_source.py
 3. **`/tx/target_position` 未收到推送**：BIAO 节点只在检测到目标（或卡尔曼预测）且 `serial.enable` 打开时才走发送分支……注意：`sendMissilePacket` 里的 `tx_state_pub_` 只在 `serial_fd_>=0` 时发布，因此 **`serial.enable: false` 时 `/tx/target_state` 不会有消息**；`/tx/target_position` 由 `publishTargetPoint` 发布、不受串口影响。DartStudio 的 `vision_biao.online` 依赖 `yaw_age`，即 `/tx/target_position`；现场台架需确认目标被检测到时 `online` 正常。
 4. **Bad CRC 的 Studio 口径未复测**：`rx_crc_errors` 首读就是 298，来源没解释（可能是启动期 CDC 噪声）。要在该计数器口径下单独灌坏帧，确认它真的递增。
 5. **按键路径未验**：`p` / `e` / `s` 只在 `sys.stdin.isatty()` 时可用；重定向或后台运行读不到键。台架按这些键必须前台手按。
-6. **离线门限与 `inv` 语义要回查固件**：板上 5k 视觉实现的源码不在本仓库。
+6. **板上镜像版本**：固件 5k 视觉源码已在仓库 `c6f1689`（200 ms 离线、`inv` 语义已对照）；板子当前镜像是否与该提交一致待确认。
 
 ## 5. 坑
 
-1. **固件源码缺口**：`dart-fw/Modules/local/DartLauncher/src` 和 `xrobot-local/` 里搜不到 `0xA5` 解析或 `vis on=` 打印。板上镜像的视觉实现不在本仓库源码中，改门限、改 `inv`、加 `Dart vis` CRC 计数之前必须先找回源码或确认在哪个模块。
+1. **固件 5k 视觉源码已上传（`c6f1689`）**：`vision_frame.{hpp,cpp}`、`host_protocol`、`host_port`、`launcher_hw`、`host_test`、`README` 已在仓库。`VisionTracker` 按 C 板毫秒时钟 `elapsed <= 200 ms` 判在线；`rx_invalid` 只在字段非法（CRC 已过）时增加，CRC/同步错误走 `TelemetryVision.rx_crc_errors`。板上镜像与 `c6f1689` 的对应关系需另记。
 2. **本机全局代理（已修）**：`http_proxy/https_proxy/all_proxy=http://127.0.0.1:7890`，`no_proxy` 里的 `127.*` 通配 `websockets`/`curl` 不识别。现 `transport.py:139` 已传 `proxy=None`，`test_sessions.py` / `test_twin.py` 改用 `ProxyHandler({})` 和 `proxy=None`，DartStudio 连本地桥不再走代理，不用再 `env -u`；`curl` 仍需 `--noproxy '*'` 或把 `127.0.0.1,localhost` 加进 `no_proxy`。
 3. **端口冲突**：本机 8760/8761 可能被别的 DartStudio 实例占着（曾见 `python3 -m tools.dart_studio.server --bind 127.0.0.1`，cwd `~/feibiao`）。台架前先查：`ss -ltn | grep -E '8760|8761|8766'`。启动失败表现为旧实例返回 404（`/api/vision/*` 是新端点）。
 4. **`mujoco` 未安装**：本机 twin 不可用；本次已加 `probe_twin()`，后端自动禁用并在前端折叠 3D 面板，不再抛栈影响连接与遥测。
@@ -189,4 +189,4 @@ curl -s --noproxy '*' -o /tmp/f.jpg -w '%{http_code} %{content_type}\n' http://1
 3. 在浏览器里目视确认相机面板、VIS 胶囊和孪生折叠布局，再单独复测 `crc_err` 增量。
 4. BIAO 适配已提交到上游（本次提交）；可考虑给 `tools/dart_studio` 加 `requirements.txt`（`websockets` 已装在本机 `~/.local`，`pyserial` 需装）。
 5. `transport.py` 代理已修；`fake_vision.py` 按键改成同时支持 tty 和后台（未做）。
-6. 找回板上 5k 视觉实现的固件源码（本仓库缺失）；固件 200 ms 离线已由 `0x12` 遥测确认（约 204 ms），`inv` 语义待源码核对。
+6. 固件 5k 视觉源码已在仓库 `c6f1689`；200 ms 离线（遥测实测约 204 ms）和 `inv` 语义已对照源码确认；只剩板上镜像与提交是否一致待核对。

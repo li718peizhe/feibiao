@@ -37,7 +37,8 @@ public:
     void RejectAutoHome();
 private:
     enum class AutoHomeStage : std::uint8_t { Idle, Pending, WaitAim, WaitSlider };
-    // 普通自动启动一次发射前的自动归零协调：先瞄准后滑块，全回零后发一次 salvo。
+    enum class AutoHomeGoal : std::uint8_t { None, Salvo, Prepare };
+    // 普通自动启动一次发射或准备前的自动归零协调：先瞄准后滑块，全回零后发对应单拍请求。
     void AutoHomeStart(ModeCommand &command, const RemoteInput &remote, const MatchMechanism &mechanism);
     void CancelAutoHome(ModeCommand &command);
     // 比赛中和结算退膛时接管：遥控器只剩急停和故障复位，其余输入一律不理。
@@ -63,6 +64,7 @@ private:
     double retry_wait_ = 0;
     double home_wait_ = 0, cock_wait_ = 0, decock_wait_ = 0, fire_wait_ = 0;
     AutoHomeStage auto_home_stage_ = AutoHomeStage::Idle;
+    AutoHomeGoal auto_home_goal_ = AutoHomeGoal::None;
     bool auto_home_started_ = false;
 };
 }

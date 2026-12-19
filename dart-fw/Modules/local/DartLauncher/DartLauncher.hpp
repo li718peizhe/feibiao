@@ -20,10 +20,10 @@ public:
                  std::uint32_t slider_left_id, std::uint32_t slider_right_id, std::uint32_t pitch_id,
                  std::uint32_t yaw_id, std::uint32_t arm_id, Referee &referee, LibXR::UART &dbus,
                  LibXR::PWM &lock_pwm, LibXR::PWM &crank_pwm, LibXR::PWM &magnet_pwm,
-                 LibXR::UART &tension_uart)
+                 LibXR::UART &tension_uart, LibXR::PWM &buzzer_pwm)
                  : hardware_(slider_left, slider_right, pitch, yaw, arm, slider_can, pitch_can, yaw_can, arm_can,
                     slider_left_id, slider_right_id, pitch_id, yaw_id, arm_id, referee, dbus,
-                    lock_pwm, crank_pwm, magnet_pwm, tension_uart) {
+                    lock_pwm, crank_pwm, magnet_pwm, tension_uart, buzzer_pwm) {
         thread_.Create(this, ThreadMain, "dart_control", 4096, LibXR::Thread::Priority::HIGH);
     }
     // 由生成的主循环每秒调用，打印模式、故障、流程与库存。

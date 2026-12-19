@@ -17,6 +17,7 @@ public:
     double Value() const { return value_; }
     // 舵机角 = 偏置 rad + 方向 × 机构角 rad，夹到量程后映射为 500~2500 µs。
     static double PulseUs(double angle, double offset = 0, double direction = 1);
+    static double AngleFromPulseUs(double pulse_us, double offset = 0, double direction = 1);
 private:
     double default_speed_, speed_, value_, target_;
 };

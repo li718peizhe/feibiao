@@ -2,9 +2,10 @@
 #include "magnet_port.hpp"
 #include "dart_params.hpp"
 namespace dart {
-MagnetPort::MagnetPort(LibXR::PWM &pwm, bool enabled) : pwm_(pwm), enabled_(enabled) {
+MagnetPort::MagnetPort(LibXR::PWM &pwm, bool enabled, bool configure_pwm)
+    : pwm_(pwm), enabled_(enabled) {
     if (enabled_) {
-        pwm_.SetConfig({50});
+        if (configure_pwm) { pwm_.SetConfig({50}); }
         Set(false);
         pwm_.Enable();
     }

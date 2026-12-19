@@ -40,7 +40,8 @@ void MatchFlow::Takeover(ModeCommand &c) {
     c.match_override = true;
     c.mode = estop_ || !kAutoEnabled ? Mode::Powerless : Mode::Automatic;
     c.yaw_rate = c.pitch_rate = c.slider_rate = c.lock_rate = c.arm_rate = c.crank_rate = 0;
-    c.home_aim = c.home_slider = c.cock_request = c.fire = c.salvo = c.magnet_toggle = c.fetch_request = false;
+    c.home_aim = c.home_slider = c.cock_request = c.fire = c.salvo = c.magnet_toggle = c.fetch_request =
+        c.prepare_request = c.reset_inventory = false;
     // ModeLogic 在遥控器不在线时会要求停流程，比赛中不能听它的；只有急停才停。
     c.stop_sequence = estop_;
     // 只在接管的第一拍通知适配层停掉遥控器留下的手动点动。ModeLogic 自己的 leave_manual（遥控器掉线、拨杆切换引起的）
@@ -66,6 +67,10 @@ void MatchFlow::RefuseLaunch(ModeCommand &c, const MatchMechanism &m) {
     }
     if (c.cock_request && m.latch != LatchState::Latched) {
         c.cock_request = false;
+        c.cock_refused = true;
+    }
+    if (c.prepare_request) {
+        c.prepare_request = false;
         c.cock_refused = true;
     }
 }
@@ -139,6 +144,7 @@ void MatchFlow::Settlement(ModeCommand &c, const RemoteInput &r, const RefereeIn
 
 void MatchFlow::RejectAutoHome() {
     auto_home_stage_ = AutoHomeStage::Idle;
+    auto_home_goal_ = AutoHomeGoal::None;
     auto_home_started_ = false;
 }
 
@@ -150,25 +156,32 @@ void MatchFlow::CancelAutoHome(ModeCommand &c) {
         c.auto_home_cancel = true;
     }
     auto_home_stage_ = AutoHomeStage::Idle;
+    auto_home_goal_ = AutoHomeGoal::None;
     auto_home_started_ = false;
 }
 
 void MatchFlow::AutoHomeStart(ModeCommand &c, const RemoteInput &r, const MatchMechanism &m) {
     if (auto_home_stage_ == AutoHomeStage::Idle) {
-        if (!c.salvo || c.mode != Mode::Automatic || !r.online || c.fault_reset ||
+        if ((!c.salvo && !c.prepare_request) || c.mode != Mode::Automatic || !r.online || c.fault_reset ||
             c.stop_sequence || m.busy || m.fault != SafetyFault::None) {
             return;
         }
         if (m.aim_homed && m.slider_homed && m.all_homed && !m.homing) {
             return;
         }
+        auto_home_goal_ = c.prepare_request ? AutoHomeGoal::Prepare : AutoHomeGoal::Salvo;
         c.salvo = false;
         c.fire = false;
+        c.prepare_request = false;
+        // 自动归零协调期间不给重置库存，等回零完成、流程空闲后再由遥控手势触发。
+        c.reset_inventory = false;
         auto_home_stage_ = AutoHomeStage::Pending;
         auto_home_started_ = false;
     } else {
         c.salvo = false;
         c.fire = false;
+        c.prepare_request = false;
+        c.reset_inventory = false;
         if (c.mode != Mode::Automatic || !r.online || c.fault_reset || c.stop_sequence ||
             m.fault != SafetyFault::None || m.busy) {
             CancelAutoHome(c);
@@ -203,8 +216,13 @@ void MatchFlow::AutoHomeStart(ModeCommand &c, const RemoteInput &r, const MatchM
         return;
     }
     if (m.all_homed) {
-        c.salvo = true;
+        if (auto_home_goal_ == AutoHomeGoal::Prepare) {
+            c.prepare_request = true;
+        } else {
+            c.salvo = true;
+        }
         auto_home_stage_ = AutoHomeStage::Idle;
+        auto_home_goal_ = AutoHomeGoal::None;
         auto_home_started_ = false;
     }
 }

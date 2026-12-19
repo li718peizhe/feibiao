@@ -35,6 +35,10 @@ void Pid::TrackLimitedOutput(int requested, int actual) {
 void Pid::BleedIntegral(double fraction) {
     integral_ *= 1 - Clamp(fraction, 0, 1);
 }
+void Pid::SetGains(PidGains gains) {
+    gains_ = gains;
+    integral_ = Clamp(integral_, -gains_.max_iout, gains_.max_iout);
+}
 Cascade::Cascade(PidGains position, PidGains speed, int command_max)
     : position_(position), speed_(speed), command_max_(command_max) {}
 int Cascade::Update(double target_counts, double counts, double rpm, double feedforward) {
@@ -65,5 +69,9 @@ double Cascade::Position(double target_counts, double counts) {
 }
 int Cascade::Speed(double reference_rpm, double rpm, int current_limit) {
     return static_cast<int>(Clamp(speed_.Calc(reference_rpm, rpm), -current_limit, current_limit));
+}
+void Cascade::SetGains(PidGains position, PidGains speed) {
+    position_.SetGains(position);
+    speed_.SetGains(speed);
 }
 }

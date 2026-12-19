@@ -26,12 +26,15 @@ public:
     void Reset();
     // 上膛、装填、直接发射或展开一至四发；返回命令是否接受。
     bool CommandCock();
-    // 已锁住时退膛：滑块压住发射机构，张开夹爪，再带着它慢慢升回停靠位；没锁住或不能接受命令时返回 false，不报故障。
+    // 锁止状态未知且滑块已回零时的独立探测：判为已锁住后回停靠位，判为已放开后开爪慢升回停靠位，不自动上膛。
+    bool CommandProbe();
+    // 已锁住且滑块已回零时退膛：滑块压住发射机构，张开夹爪，再带着它慢慢升回停靠位；条件不满足时返回 false，不报故障。
     bool CommandDecock();
     bool CommandLoad();
     // 调用方保证 FetchHolding() 或库存 Held()；交接取镖库存，完整装填后锁止回位。
     bool CommandLoadFromFetch();
     bool CommandFire();
+    bool CommandFireAndReload();
     bool CommandSalvo(int count);
     // 自动取镖试运行（任务 3q）：取一发，第一发左边、以后左右轮流；推杆伸一次吸住、按 kCrankLiftSpeed 慢慢抬起，
     // 停在镖座上方举着。只要摆臂建了零点，不要求滑块和 pitch 回零。
@@ -43,6 +46,8 @@ public:
     int NextFetchSide() const { return fetch_side_; }
     // 操作手让磁铁通电，放掉了取上来的镖。
     void ReleaseFetch() { fetch_holding_ = false; }
+    // 不断电重置满装库存时清掉取镖/预取的残留持镖资格，避免 ResetFull 后误触发 LiftPrefetch。
+    void ClearReloadState();
     // 手动操作取消自动流程，保持库存和执行器角度。
     void Cancel();
     // 单调时刻 s；powered=false 暂停普通流程，取消取镖试运行。
@@ -51,10 +56,14 @@ public:
     bool Busy() const { return has_current_ || size_ != 0; }
     // 正在跑的是退膛流程。比赛流程在结算和准备阶段只留退膛，其余流程要取消。
     bool Decocking() const { return decocking_ && Busy(); }
+    // 正在跑的是独立锁止探测流程（CommandProbe）。
+    bool Probing() const { return probing_ && Busy(); }
     // 正在跑的是单独的上膛流程（CommandCock）。结算时它不取消，让它做完再退膛，免得停在半路托着发射机构。
     bool Cocking() const { return cocking_ && Busy(); }
     SafetyFault Fault() const { return fault_; }
     const char *StepName() const { return label_; }
+    // 最近一次故障发生时的步骤名；故障后 StepName 仍是故障原因，这里留存原步骤，Reset 后为 "无"。
+    const char *FaultStep() const { return fault_step_; }
     std::uint32_t Revision() const { return revision_; }
     int Shots() const { return shots_; }
     // 最近一发的发射记录；number 为 0 表示开机以来还没发过。
@@ -63,7 +72,7 @@ public:
     bool AtBottom() const { return Snapshot().at_bottom; }
 private:
     enum class Action : std::uint8_t {
-        One, Cock, Load, Prefetch, Standby, Arm, Crank, LiftPrefetch, Lock, LatchCheck, Probe, Slider,
+        One, Cock, Load, Reload, Prefetch, Standby, Arm, Crank, LiftPrefetch, Lock, LatchCheck, Probe, Slider,
         Rise, Grip, PrefetchGrip, Release, Aim, Unlock, Flight, Press, Magnet, Wait, FetchGrip
     };
     enum class Condition : std::uint8_t {
@@ -101,7 +110,7 @@ private:
     std::array<Step, 64> queue_{};
     Step current_{};
     int size_ = 0, shots_ = 0;
-    bool has_current_ = false, paused_ = false, decocking_ = false, cocking_ = false;
+    bool has_current_ = false, paused_ = false, decocking_ = false, cocking_ = false, probing_ = false;
     bool fetch_test_ = false, fetch_holding_ = false;
     int fetch_side_ = -1;
     int fetch_held_side_ = 0; // 吸住时记来源，取镖完成后 fetch_side_ 已切到下一侧。
@@ -128,5 +137,6 @@ private:
     std::uint32_t revision_ = 0;
     SafetyFault fault_ = SafetyFault::None;
     const char *label_ = "空闲";
+    const char *fault_step_ = "无";
 };
 }

@@ -3,9 +3,11 @@
 #include "dart_params.hpp"
 #include "logger.hpp"
 #include "stdio.hpp"
+#include "timebase.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 namespace dart {
@@ -29,6 +31,68 @@ AxisConfig LauncherHardware::SliderConfig() {
     return Axis(kM3508Ratio * kEncoderRange / (2 * kPi * kBeltRadius),
                 kPressSearchLimit, kSliderTop, kSliderTop, kSliderHomeSpeed, 1,
                 kSliderCurrentCap, 16384, kSliderPos, kSliderSpeed);
+}
+void LauncherHardware::HoldHostActuators(std::uint8_t mask) {
+    if (mask & 1u) { arm_.Axis().HoldPosition(); }
+    if (mask & 2u) { lock_.HoldCurrent(); }
+    if (mask & 4u) { crank_.HoldCurrent(); host_crank_target_ = crank_raw_pulse_; }
+}
+void LauncherHardware::ProcessHostActuators() {
+    ActuatorGateContext c;
+    c.mode = command_.mode; c.state = State(); c.match_override = command_.match_override;
+    c.estop = command_.estop; c.sequence_busy = sequence_.Busy();
+    c.any_axis_homing = Homing(slider_left_.Axis()) || Homing(slider_right_.Axis()) ||
+        Homing(pitch_.Axis()) || Homing(yaw_.Axis()) || Homing(arm_.Axis());
+    c.host_active = host_port_.ActuatorSessionActive(); c.arm_online = arm_.Online();
+    c.arm_homed = arm_.Axis().Homed(); c.arm_temp = arm_.FeedbackTemp(); c.arm_value = arm_.Axis().Position();
+    c.lock_pulse = kLockServoCalibrated ? lock_.PulseUs() : lock_raw_pulse_;
+    c.crank_pulse = kCrankServoCalibrated ? crank_.PulseUs() : crank_raw_pulse_;
+    const auto lost = host_actuators_.Preempt(command_, c);
+    if (lost) {
+        HoldHostActuators(lost);
+        ActuatorAckPayload ack{}; ack.status = 5; ack.flags = host_actuators_.LeaseMask();
+        host_port_.PublishActuatorAck(ack);
+    }
+    ActuatorCmdPayload cmd{}; std::uint8_t seq = 0; bool release = false;
+    if (!host_port_.PollActuatorCmd(cmd, seq, release)) { return; }
+    if (release) {
+        HoldHostActuators(host_actuators_.ReleaseAll());
+        ActuatorAckPayload ack{}; ack.req_seq = seq; host_port_.PublishActuatorAck(ack); return;
+    }
+    const bool allowed = c.mode == Mode::Manual && c.state.remote_online && c.state.fault == SafetyFault::None &&
+        !c.match_override && !c.estop && !c.sequence_busy && !c.any_axis_homing && c.host_active;
+    if (allowed && ((cmd.target == 1 && command_.arm_rate != 0) || (cmd.target == 2 && command_.lock_rate != 0) ||
+        (cmd.target == 3 && command_.crank_rate != 0))) {
+        ActuatorAckPayload ack{}; ack.req_seq = seq; ack.target = cmd.target; ack.op = cmd.op; ack.status = 5;
+        host_port_.PublishActuatorAck(ack); return;
+    }
+    const auto before = host_actuators_.LeaseMask();
+    auto d = host_actuators_.Decide(cmd, c); d.ack.req_seq = seq;
+    HoldHostActuators(before & ~host_actuators_.LeaseMask());
+    if (d.apply) {
+        if (cmd.op != 1) { HoldHostActuators(1u << (cmd.target - 1)); }
+        else if (cmd.target == 1) { arm_stall_.Reset(); arm_.Axis().MoveTo(cmd.value, d.speed); }
+        else if (cmd.target == 2) {
+            if (cmd.value > c.lock_pulse) { state_.latch_state = LatchState::Released; }
+            else if (cmd.value < c.lock_pulse || cmd.value == kLockPulseClosed) { state_.latch_state = LatchState::Unknown; }
+            if constexpr (kLockServoCalibrated) { lock_.SetTargetPulseUs(cmd.value, d.speed * kServoRange / (kServoPulseMax - kServoPulseMin)); }
+            else {
+                lock_raw_pulse_ = cmd.value; lock_.PwmRef().SetDutyCycle(static_cast<float>(lock_raw_pulse_ / 20000));
+                lock_.PwmRef().Enable(); lock_raw_enabled_ = true;
+            }
+        } else {
+            if constexpr (kCrankServoCalibrated) { crank_.SetTargetPulseUs(cmd.value, d.speed * kServoRange / (kServoPulseMax - kServoPulseMin)); }
+            else {
+                if (!crank_raw_enabled_) {
+                    crank_raw_pulse_ = kCrankBootPulseUs;
+                    crank_.PwmRef().SetDutyCycle(static_cast<float>(crank_raw_pulse_ / 20000));
+                    crank_.PwmRef().Enable(); crank_raw_enabled_ = true;
+                }
+                host_crank_target_ = cmd.value; host_crank_speed_ = d.speed;
+            }
+        }
+    }
+    host_port_.PublishActuatorAck(d.ack);
 }
 AxisConfig LauncherHardware::PitchConfig() {
     auto config = Axis(kM3508Ratio * kEncoderRange / kPitchLead, kPitchBottom, kPitchTopLimit,
@@ -99,24 +163,28 @@ LauncherHardware::LauncherHardware(RMMotor &sl, RMMotor &sr, RMMotor &pitch,
                                    std::uint32_t yi, std::uint32_t ai, Referee &ref,
                                    LibXR::UART &dbus, LibXR::PWM &lp,
                                    LibXR::PWM &cpwm, LibXR::PWM &mp,
-                                   LibXR::UART &tension_uart)
-    : slider_left_(sl, cs, sli, SliderConfig(), 0),
+                                   LibXR::UART &tension_uart, LibXR::PWM &buzzer_pwm)
+    : tension_rs485_(tension_uart),
+      host_port_(params_, tension_rs485_),
+      slider_left_(sl, cs, sli, SliderConfig(), 0),
       slider_right_(sr, cs, sri, SliderConfig(), 1),
       pitch_(pitch, cp, pi, PitchConfig(), 2), yaw_(yaw, cy, yi, YawConfig(), 3),
       arm_(arm, ca, ai, ArmConfig(), 4),
       // kLockServoCalibrated 为 false 时锁止 PWM 上电不输出信号，避免未标定的舵机猛转。
       lock_(lp, kLockClosed, kLockServoOffset, kLockServoDirection, kLockServoCalibrated),
       // 推杆装好且标定过才在上电时初始化 PWM；未标定时按 kCrankRetracted 输出是 500 µs，会让舵机顶到行程一端。
+      // 推杆迁到 TIM1_CH1（第 1 列）后独占首次配置 TIM1，第 6 参数固定 true。
       crank_(cpwm, kCrankRetracted, kCrankServoOffset, kCrankServoDirection,
-             kCrankInstalled && kCrankServoCalibrated),
-      // 电磁铁按装配开关决定是否初始化 PWM。
-      magnet_(mp, kMagnetInstalled),
+             kCrankInstalled && kCrankServoCalibrated, true),
+      // 电磁铁按装配开关决定是否初始化 PWM；与推杆共用 TIM1，
+      // 推杆构造期已 SetConfig 时这里跳过，避免二次初始化改写周期或打断 TIM1_CH1 脉冲。
+      magnet_(mp, kMagnetInstalled, !(kCrankInstalled && kCrankServoCalibrated)),
       tension_right_(),
-      tension_rs485_(tension_uart),
-      remote_(dbus), referee_(ref), sequence_(*this, inventory_) {
-    // 两发测试的起始位置由操作手确认：发射座和左镖座各一发。
+      remote_(dbus), referee_(ref), sequence_(*this, inventory_),
+      buzzer_pwm_(buzzer_pwm) {
+    // 四发开机库存：发射座、磁铁、右镖座、左镖座各一发。
     if constexpr (kReloadInstalled) {
-        inventory_.ResetSeatedLeft();
+        inventory_.ResetFull();
     } else {
         inventory_.ResetManual();
     }
@@ -176,6 +244,41 @@ void LauncherHardware::RefreshState(double now) {
         state_.fault = SafetyFault::MotorOffline;
     }
     if (state_.fault == SafetyFault::None) { state_.fault = sequence_.Fault(); }
+}
+
+void LauncherHardware::UpdateBuzzer(double now) {
+    const bool fault_active = state_.fault != SafetyFault::None;
+    if (!fault_active) { ever_ready_ = true; }
+    if (fault_active && prev_fault_ == SafetyFault::None) {
+        // 日志正文限 64 B：原因、失败步骤、断力前的执行器快照分三条，数值保持短小。
+        XR_LOG_WARN("故障:%s", Safety::Message(state_.fault));
+        XR_LOG_WARN("失败步:%s", sequence_.FaultStep());
+        XR_LOG_WARN("d=%d l=%d a=%.1f tg=%.1f st=%d t=%.0f",
+                    inventory_.Remaining(), static_cast<int>(state_.latch_state),
+                    static_cast<float>(arm_.Axis().Position() * 180 / kPi),
+                    static_cast<float>(arm_.Axis().Target() * 180 / kPi),
+                    static_cast<int>(arm_stall_.Tripped()),
+                    static_cast<float>(arm_.FeedbackTemp()));
+    }
+    prev_fault_ = state_.fault;
+    // 就绪后的任意故障都鸣叫；从未就绪前只有非离线类故障响，纯 USB 台架调试不被启动离线故障扰民。
+    const bool alarm = fault_active && (ever_ready_ ||
+        (state_.fault != SafetyFault::RemoteOffline && state_.fault != SafetyFault::MotorOffline));
+    buzzer_.SetActive(alarm, now);
+    const bool on = buzzer_.Step(now);
+    if (on == buzzer_pwm_on_) { return; }
+    if (on) {
+        if (!buzzer_pwm_configured_) {
+            // STM32PWM::SetConfig 会重新初始化定时器，只在第一声鸣叫前配置一次。
+            buzzer_pwm_.SetConfig({static_cast<std::uint32_t>(buzzer_.Frequency())});
+            buzzer_pwm_.SetDutyCycle(buzzer_.DutyCycle());
+            buzzer_pwm_configured_ = true;
+        }
+        buzzer_pwm_.Enable();
+    } else {
+        buzzer_pwm_.Disable();
+    }
+    buzzer_pwm_on_ = on;
 }
 
 void LauncherHardware::Tick(double now, double dt) {
@@ -278,7 +381,23 @@ void LauncherHardware::Tick(double now, double dt) {
             if (command_.auto_home_cancel) { XR_LOG_INFO("自动回零已取消"); }
         }
         RefreshState(now);
+        ProcessHostActuators();
         if (state_.fault == SafetyFault::None) {
+            // 不断电重置 4 发满装库存：自动档拨轮负向 2 s 单拍，流程空闲、非比赛接管且轴不在回零时生效。
+            if (command_.reset_inventory && !sequence_.Busy() && !command_.match_override) {
+                const bool any_homing = Homing(slider_left_.Axis()) || Homing(slider_right_.Axis()) ||
+                    (kPitchInstalled && Homing(pitch_.Axis())) || (kYawInstalled && Homing(yaw_.Axis())) ||
+                    (kArmInstalled && Homing(arm_.Axis()));
+                if (!any_homing) {
+                    if constexpr (kReloadInstalled) {
+                        inventory_.ResetFull();
+                        sequence_.ClearReloadState();
+                        XR_LOG_INFO("库存已重置为4发满装");
+                    } else {
+                        XR_LOG_WARN("换弹机构未安装");
+                    }
+                }
+            }
             if (!sequence_.Busy() && (command_.home_aim || command_.home_slider)) {
                 if (command_.home_aim && command_.home_slider) {
                     const bool aim_installed = kPitchInstalled || kYawInstalled;
@@ -286,8 +405,12 @@ void LauncherHardware::Tick(double now, double dt) {
                     if (!any_installed) {
                         WarnNotInstalled(now);
                     } else {
-                        if (aim_installed) { StartHome(ManualGroup::Aim, now); }
-                        if (kSliderInstalled) { StartHome(ManualGroup::Slider, now); }
+                        const bool aim_need = (kPitchInstalled && !pitch_.Axis().Homed()) ||
+                            (kYawInstalled && !yaw_.Axis().Homed());
+                        const bool slider_need = kSliderInstalled && !state_.slider_homed;
+                        const bool any_need = aim_need || slider_need;
+                        if (aim_installed && (!any_need || aim_need)) { StartHome(ManualGroup::Aim, now); }
+                        if (kSliderInstalled && (!any_need || slider_need)) { StartHome(ManualGroup::Slider, now); }
                     }
                 } else if (command_.home_aim) {
                     StartHome(ManualGroup::Aim, now);
@@ -322,8 +445,29 @@ void LauncherHardware::Tick(double now, double dt) {
                 Cock(state_.latch_state == LatchState::Latched);
             }
             if (command_.auto_cock && !sequence_.Busy()) {
-                XR_LOG_INFO("比赛中自动上膛");
-                Cock(false);
+                if constexpr (kReloadInstalled) {
+                    if (!inventory_.Seated() && inventory_.Remaining() > 0) {
+                        // 发射座空着但还有镖：走换弹装填下一发，不能只空上膛。
+                        if (!state_.launch_allowed) {
+                            XR_LOG_WARN("当前阶段不许上膛");
+                        } else if constexpr (!kLockServoCalibrated) {
+                            XR_LOG_WARN("锁止舵机未标定");
+                        } else if constexpr (!kCockEnabled) {
+                            XR_LOG_WARN("上膛未开放");
+                        } else if (!state_.all_homed) {
+                            XR_LOG_WARN("轴未全部回零，拒绝上膛");
+                        } else {
+                            XR_LOG_INFO("比赛中自动换弹上膛");
+                            sequence_.CommandLoad();
+                        }
+                    } else {
+                        XR_LOG_INFO("比赛中自动上膛");
+                        Cock(false);
+                    }
+                } else {
+                    XR_LOG_INFO("比赛中自动上膛");
+                    Cock(false);
+                }
             }
             if (command_.auto_decock && !sequence_.Busy()) { Cock(true); }
             if (command_.magnet_toggle && !sequence_.Busy()) {
@@ -353,13 +497,36 @@ void LauncherHardware::Tick(double now, double dt) {
                     StartFetchTest(now);
                 }
             }
+            if (command_.prepare_request && !sequence_.Busy()) {
+                if (!state_.launch_allowed) {
+                    XR_LOG_WARN("当前阶段不许上膛");
+                } else if constexpr (!kLockServoCalibrated) {
+                    XR_LOG_WARN("锁止舵机未标定");
+                } else if constexpr (!kCockEnabled) {
+                    XR_LOG_WARN("上膛未开放");
+                } else if (!state_.all_homed) {
+                    XR_LOG_WARN("轴未全部回零，拒绝上膛");
+                } else if constexpr (kReloadInstalled) {
+                    if (inventory_.Remaining() <= 0) {
+                        XR_LOG_WARN("无余镖，自动档拨轮下2s重置4发");
+                    } else {
+                        sequence_.CommandLoad();
+                    }
+                } else {
+                    sequence_.CommandCock();
+                }
+            }
             if (command_.fire && !sequence_.Busy()) {
                 if (!state_.launch_allowed) {
                     // 比赛流程已经丢掉这类请求；这里是最后一道，阶段不对绝不发射。
                     XR_LOG_WARN("当前阶段不许发射");
                 } else {
                     if constexpr (kReloadInstalled) {
-                        sequence_.CommandSalvo(1);
+                        if (command_.match_override) {
+                            sequence_.CommandSalvo(1);
+                        } else {
+                            sequence_.CommandFireAndReload();
+                        }
                     } else {
                         // 没装换弹机构：镖由操作手手动放，直接发射发射机构上这一发，不装填下一发。
                         sequence_.CommandFire();
@@ -369,12 +536,18 @@ void LauncherHardware::Tick(double now, double dt) {
             if (command_.salvo && !sequence_.Busy()) {
                 if (!state_.launch_allowed) {
                     XR_LOG_WARN("当前阶段不许发射");
+                } else if constexpr (!kReloadInstalled) {
+                    XR_LOG_WARN("换弹机构未安装");
+                } else if constexpr (!kLockServoCalibrated) {
+                    XR_LOG_WARN("锁止舵机未标定");
+                } else if constexpr (!kCockEnabled) {
+                    XR_LOG_WARN("上膛未开放");
+                } else if (!state_.all_homed) {
+                    XR_LOG_WARN("轴未全部回零，拒绝连发");
+                } else if (inventory_.Remaining() <= 0) {
+                    XR_LOG_WARN("无余镖，自动档拨轮下2s重置4发");
                 } else {
-                    if constexpr (!kReloadInstalled) {
-                        XR_LOG_WARN("换弹机构未安装");
-                    } else {
-                        sequence_.CommandSalvo(inventory_.Remaining());
-                    }
+                    sequence_.CommandSalvo(inventory_.Remaining());
                 }
             }
             if (command_.mode == Mode::Manual && !sequence_.Busy()) { Manual(command_, mode_dt_, now); }
@@ -382,9 +555,26 @@ void LauncherHardware::Tick(double now, double dt) {
         if (sequence_.Busy()) { sequence_.Tick(now, command_.mode != Mode::Powerless); }
         mode_dt_ = 0;
         RefreshState(now);
+        const ParamWriteGate gate = BuildParamGate();
+        if (host_port_.CommitParams(gate, active_params_, applied_params_version_)) {
+            slider_left_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
+            slider_right_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
+            pitch_.Axis().SetGains(active_params_.pitch_pos, active_params_.pitch_speed);
+            yaw_.Axis().SetGains(active_params_.yaw_pos, active_params_.yaw_speed);
+            yaw_.Axis().SetCenterSpeed(active_params_.yaw_center_speed);
+            arm_.Axis().SetGains(kArmPos, active_params_.arm_speed_gains);
+        }
     }
+    // 每拍刷新故障边沿日志与蜂鸣器；state_ 在本拍已 RefreshState 过（含流程故障）。
+    UpdateBuzzer(now);
     // 模式改变或流程新故障必须在本拍下发前生效，受力滑块同步进入保持。
     const bool output_enabled = command_.mode != Mode::Powerless && state_.fault == SafetyFault::None;
+    if (prev_output_enabled_ && !output_enabled && !sequence_.Busy()) {
+        lock_.HoldCurrent();
+        crank_.HoldCurrent();
+        host_crank_target_ = crank_raw_pulse_;
+    }
+    prev_output_enabled_ = output_enabled;
     const bool output_hold = (!output_enabled || stop_hold_) && Safety::SliderMustHold(state_);
     slider_left_.Gate(dt, output_enabled && kSliderInstalled, output_hold);
     slider_right_.Gate(dt, output_enabled && kSliderInstalled, output_hold);
@@ -409,6 +599,12 @@ void LauncherHardware::Tick(double now, double dt) {
     // 未安装电机的电流指令是 0，但不能跳过发送，否则同组已安装电机也发不出去。
     for (auto *port : {&slider_left_, &slider_right_, &pitch_, &yaw_, &arm_}) { port->Send(); }
     if (output_enabled) {
+        if constexpr (kCrankInstalled && !kCrankServoCalibrated) {
+            if (host_actuators_.HasLease(3) && crank_raw_enabled_) {
+                crank_raw_pulse_ += Clamp(host_crank_target_ - crank_raw_pulse_, -host_crank_speed_ * dt, host_crank_speed_ * dt);
+                crank_.PwmRef().SetDutyCycle(static_cast<float>(crank_raw_pulse_ / 20000.0));
+            }
+        }
         if constexpr (kLockServoCalibrated) {
             lock_.Update(dt);
         }
@@ -435,6 +631,7 @@ void LauncherHardware::Tick(double now, double dt) {
     monitor_state_ = state_;
     monitor_mode_ = command_.mode;
     monitor_step_ = sequence_.StepName();
+    monitor_fault_step_ = sequence_.FaultStep();
     monitor_inventory_ = inventory_.Remaining();
     std::size_t index = 0;
     for (auto *port : {&slider_left_, &slider_right_, &pitch_, &yaw_, &arm_}) {
@@ -497,6 +694,113 @@ void LauncherHardware::Tick(double now, double dt) {
     monitor_feedback_.estop = match_.EmergencyStop();
     monitor_feedback_.remote_required = state_.remote_required;
     monitor_feedback_.match_retries = match_.Retries();
+
+    if (ticks_ % 10 == 0) {
+        PublishHostSnapshot(now);
+    }
+}
+
+void LauncherHardware::PublishHostSnapshot(double now) {
+    TelemetryFastPayload fast{};
+    fast.timestamp_ms = static_cast<std::uint32_t>(now * 1000.0);
+    fast.mode = static_cast<std::uint8_t>(command_.mode);
+    fast.fault = static_cast<std::uint8_t>(state_.fault);
+    fast.step_id = 0;
+    fast.latch_state = static_cast<std::uint8_t>(state_.latch_state);
+    for (std::size_t i = 0; i < 5; ++i) {
+        if (monitor_feedback_.homed[i]) { fast.homed_mask |= static_cast<std::uint8_t>(1u << i); }
+        if (monitor_feedback_.online[i]) { fast.online_mask |= static_cast<std::uint8_t>(1u << i); }
+    }
+    if (Safety::SliderMustHold(state_)) { fast.safety_flags |= (1u << 0); }
+    if (command_.match_override) { fast.safety_flags |= (1u << 1); }
+    if (match_.EmergencyStop()) { fast.safety_flags |= (1u << 2); }
+    if (referee_input_.gate_open) { fast.safety_flags |= (1u << 3); }
+    if (state_.all_homed) { fast.safety_flags |= (1u << 4); }
+    if (sequence_.Busy()) { fast.safety_flags |= (1u << 5); }
+    if (referee_seen_) { fast.safety_flags |= (1u << 6); }
+    if (magnet_on_) { fast.safety_flags |= (1u << 7); }
+    // 视觉只读状态，仅上报 bit8/bit9，不参与安全或控制。
+    const VisionSnapshot vis = host_port_.GetVisionSnapshot(fast.timestamp_ms);
+    if (vis.online) { fast.safety_flags |= (1u << 8); }
+    if (vis.has_target) { fast.safety_flags |= (1u << 9); }
+    fast.slider_l_pos = static_cast<float>(slider_left_.Axis().Position());
+    fast.slider_r_pos = static_cast<float>(slider_right_.Axis().Position());
+    fast.slider_l_vel = static_cast<float>(slider_left_.Axis().Velocity());
+    fast.slider_r_vel = static_cast<float>(slider_right_.Axis().Velocity());
+    fast.slider_l_cmd = static_cast<std::int16_t>(slider_left_.Current());
+    fast.slider_r_cmd = static_cast<std::int16_t>(slider_right_.Current());
+    fast.pitch_target = static_cast<float>(pitch_.Axis().Target());
+    fast.pitch_pos = static_cast<float>(pitch_.Axis().Position());
+    fast.pitch_vel = static_cast<float>(pitch_.Axis().Velocity());
+    fast.pitch_cmd = static_cast<std::int16_t>(pitch_.Current());
+    fast.yaw_target = static_cast<float>(yaw_.Axis().Target());
+    fast.yaw_pos = static_cast<float>(yaw_.Axis().Position());
+    fast.yaw_vel = static_cast<float>(yaw_.Axis().Velocity());
+    fast.yaw_cmd = static_cast<std::int16_t>(yaw_.Current());
+    fast.yaw_dual_stage = static_cast<std::uint8_t>(yaw_.Axis().DualStage());
+    fast.yaw_dual_fault = static_cast<std::uint8_t>(yaw_.Axis().DualFault());
+    fast.arm_pos = static_cast<float>(arm_.Axis().Position());
+    fast.arm_cmd = static_cast<std::int16_t>(arm_.Current());
+    fast.arm_temp = static_cast<std::int8_t>(std::lround(arm_.FeedbackTemp()));
+    fast.lock_pulse_us = static_cast<std::uint16_t>(kLockServoCalibrated ? lock_.PulseUs() : lock_raw_pulse_);
+    fast.crank_pulse_us = static_cast<std::uint16_t>(kCrankServoCalibrated ? crank_.PulseUs() : crank_raw_pulse_);
+    fast.arm_target_rad = static_cast<float>(arm_.Axis().Target());
+    fast.arm_raw = kArmInstalled ? arm_.Raw() : 0;
+    fast.actuator_lease_mask = host_actuators_.LeaseMask();
+    fast.actuator_flags = (!kCrankServoCalibrated ? 1u : 0u) | (!kLockServoCalibrated ? 2u : 0u) | (arm_stall_.Tripped() ? 4u : 0u);
+    const auto rs485_now = tension_rs485_.Read();
+    fast.rs485_l_raw = rs485_now.left.raw;
+    fast.rs485_r_raw = rs485_now.right.raw;
+    // 4g 联合标定近似系数 ~2.06 N/raw，零点约 -5/-4
+    fast.rs485_l_force_x10 = static_cast<std::int16_t>(std::lround((rs485_now.left.raw + 5) * 20.6));
+    fast.rs485_r_force_x10 = static_cast<std::int16_t>(std::lround((rs485_now.right.raw + 4) * 20.6));
+    fast.rc_left_x = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.left_x, -1.0, 1.0) * 100.0));
+    fast.rc_right_y = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.right_y, -1.0, 1.0) * 100.0));
+    fast.rc_wheel = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.wheel, -1.0, 1.0) * 100.0));
+    const auto enc_sw = [](Switch s) -> std::uint8_t {
+        return s == Switch::Down ? 0u : s == Switch::Middle ? 1u : 2u;
+    };
+    fast.rc_switches = static_cast<std::uint8_t>(enc_sw(remote_input_.right) | (enc_sw(remote_input_.left) << 2));
+    fast.tick_avg_us = static_cast<std::uint16_t>(std::min<std::uint32_t>(last_tick_avg_us_, 65535u));
+    fast.tick_max_us = static_cast<std::uint16_t>(std::min<std::uint32_t>(last_tick_max_us_, 65535u));
+    fast.late_wakes = static_cast<std::uint16_t>(std::min<std::uint32_t>(last_late_wakes_, 65535u));
+
+    TelemetryEventPayload evt{};
+    evt.timestamp_ms = fast.timestamp_ms;
+    evt.darts_remaining = static_cast<std::uint8_t>(std::max(0, inventory_.Remaining()));
+    evt.ref_stage = static_cast<std::int8_t>(referee_input_.stage);
+    evt.ref_stage_rem = referee_input_.stage_remaining;
+    evt.ref_launch_time = referee_input_.launch_time;
+    evt.ref_target = referee_input_.dart_target;
+    evt.ref_hits = referee_input_.dart_hits;
+    const ShotRecord last_shot = sequence_.LastShot();
+    evt.shot_number = static_cast<std::uint16_t>(last_shot.number);
+    evt.shot_pitch_mm = static_cast<std::int16_t>(std::lround(last_shot.pitch * 1000.0));
+    evt.shot_hold_i = static_cast<std::int16_t>(last_shot.hold_current);
+    evt.shot_check_i = static_cast<std::int16_t>(last_shot.check_current);
+    const char *sname = sequence_.StepName();
+    if (sname) {
+        const std::size_t slen = std::min<std::size_t>(std::strlen(sname), evt.step_name.size() - 1);
+        std::memcpy(evt.step_name.data(), sname, slen);
+    }
+
+    host_port_.PublishSnapshot(fast, evt, BuildParamGate());
+}
+
+ParamWriteGate LauncherHardware::BuildParamGate() const {
+    ParamWriteGate gate{};
+    gate.mode = command_.mode;
+    gate.fault = state_.fault;
+    gate.latch_state = state_.latch_state;
+    gate.match_override = command_.match_override;
+    gate.estop = match_.EmergencyStop();
+    gate.busy = sequence_.Busy();
+    gate.homing = Homing(slider_left_.Axis()) || Homing(slider_right_.Axis()) ||
+        (kPitchInstalled && Homing(pitch_.Axis())) || (kYawInstalled && Homing(yaw_.Axis()));
+    gate.cocking = sequence_.Cocking();
+    gate.decocking = sequence_.Decocking();
+    gate.slider_must_hold = Safety::SliderMustHold(state_);
+    return gate;
 }
 
 void LauncherHardware::RecordControlTiming(std::uint32_t tick_us, std::uint32_t wake_gap_ms) {
@@ -516,9 +820,11 @@ void LauncherHardware::RecordControlTiming(std::uint32_t tick_us, std::uint32_t 
 }
 
 void LauncherHardware::OnMonitor() {
+    if (host_port_.MuteTextMonitor()) { return; }
     SafetyState state;
     Mode mode;
     const char *step;
+    const char *fault_step;
     int remaining;
     MonitorFeedback feedback;
     {
@@ -526,6 +832,7 @@ void LauncherHardware::OnMonitor() {
         state = monitor_state_;
         mode = monitor_mode_;
         step = monitor_step_;
+        fault_step = monitor_fault_step_;
         remaining = monitor_inventory_;
         feedback = monitor_feedback_;
     }
@@ -536,13 +843,23 @@ void LauncherHardware::OnMonitor() {
                 static_cast<int>(state.all_homed), static_cast<int>(state.latch_state));
     // STDIO 走 USB CDC，发送缓冲只有 128 字节；每行之间等 20 ms，让上一行发完，免得下一行被截短。
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     LibXR::STDIO::Printf<"Dart step=%s\r\n">(step);
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
+    // 故障时增打一行失败步骤名；"无" 表示故障不来自流程步骤（如离线或回零失败）。
+    if (state.fault != SafetyFault::None && fault_step != nullptr && fault_step[0] != '\0' &&
+        std::strcmp(fault_step, "无") != 0) {
+        LibXR::STDIO::Printf<"Dart fail_step=%s\r\n">(fault_step);
+        LibXR::Thread::Sleep(20);
+        if (host_port_.MuteTextMonitor()) { return; }
+    }
     LibXR::STDIO::Printf<"Dart remote ok=%u clr=%u bad=%u\r\n">(
                 static_cast<unsigned>(feedback.remote_ok),
                 static_cast<unsigned>(feedback.remote_clr),
                 static_cast<unsigned>(feedback.remote_bad));
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     // 拨杆 U 上 M 中 D 下，通道值保留两位小数，阶段 3 靠这行核对方向。
     const auto switch_letter = [](Switch value) {
         return value == Switch::Up ? 'U' : value == Switch::Middle ? 'M' : 'D';
@@ -553,6 +870,7 @@ void LauncherHardware::OnMonitor() {
                 static_cast<float>(feedback.remote.left_x), static_cast<float>(feedback.remote.left_y),
                 static_cast<float>(feedback.remote.wheel));
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     // LibXR 的 STDIO 遇到空字符串，会把这一次打印后面的内容全丢掉，所以 %s 参数不能是空串。
     LibXR::STDIO::Printf<"Dart online=%d/%d/%d/%d/%d home=%d/%d/%d/%d/%d "
                         "sl=%.2f/%.2fmm I=%d pi=%.2f%s pI=%d yaw=%.2f%s\r\n">(
@@ -570,6 +888,7 @@ void LauncherHardware::OnMonitor() {
                  static_cast<float>(feedback.position[3] / (2 * kPi)),
                  kYawInstalled ? "rev" : "rev[X]");
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     // 推杆没装加 [X]，未标定、显示原始脉宽时加 [R]，和锁止一样；电磁铁没装加 [X]。
     const char *crank_mark = !kCrankInstalled ? "[X] " : feedback.crank_raw_mode ? "[R] " : " ";
     if (feedback.lock_raw_mode) {
@@ -603,6 +922,7 @@ void LauncherHardware::OnMonitor() {
                     static_cast<unsigned>(feedback.late_wakes));
     }
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     // 三个标定位置取自同一份快照；推杆角由输出脉宽估计，贴合与避让仍由操作手判断。
     LibXR::STDIO::Printf<"Dart cal crank=%.0fus/%.5frad slider=%.5fm arm=%.2fdeg home=%d/%d\r\n">(
                 static_cast<float>(feedback.crank_pulse),
@@ -612,6 +932,7 @@ void LauncherHardware::OnMonitor() {
                 static_cast<int>(state.slider_homed), static_cast<int>(feedback.homed[4]));
     if constexpr (kPitchInstalled) {
         LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
         const int actual_current = static_cast<int>(std::lround(
             feedback.pitch_feedback_torque / kM3508RotorTorqueConstant / 20.0 * 16384));
         LibXR::STDIO::Printf<"Dart pitch cmd=%d act=%d rpm=%.0f\r\n">(
@@ -620,6 +941,7 @@ void LauncherHardware::OnMonitor() {
     }
     if constexpr (kArmInstalled) {
         LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
         // act is the driver's raw feedback value, not an independently calibrated current.
         // act 是 6020 回报的实际转矩电流，按 0.741 N·m/A、±3 A 对应 ±16384 换回和 cmd 一样的单位。
         const int arm_actual = static_cast<int>(std::lround(
@@ -634,10 +956,12 @@ void LauncherHardware::OnMonitor() {
     // 阶段 3c：裁判系统和比赛流程的状态。seen 是启动以来收到过裁判数据；stage 同 0x0001（-1 未知，4 比赛中）；
     if constexpr (kYawInstalled) {
         LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
         LibXR::STDIO::Printf<"Dart yaw phase=%d fault=%d span=%.3frev\r\n">(
             static_cast<int>(feedback.yaw_stage), static_cast<int>(feedback.yaw_fault),
             static_cast<float>(feedback.yaw_span / (2 * kPi)));
         LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
         const int actual = static_cast<int>(std::lround(feedback.yaw_feedback_torque / 0.005 / 10 * 16384));
         LibXR::STDIO::Printf<"Dart yaw cmd=%d act=%d rpm=%.0f\r\n">(
             feedback.yaw_current, actual, static_cast<float>(feedback.yaw_feedback_rpm));
@@ -646,6 +970,7 @@ void LauncherHardware::OnMonitor() {
     // tgt、cd、hit 来自 0x0105（选中的目标、发射剩余秒数、最近命中的目标/累计被命中次数），只显示；
     // rc 为 0 是比赛中遥控器可以不在线；est 是遥控器急停，ovr 是比赛流程接管，try 是已自动复位的次数。
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     LibXR::STDIO::Printf<"Dart ref seen=%d stage=%d rem=%u gate=%d launch=%u tgt=%u cd=%u hit=%u/%u rc=%d est=%d ovr=%d try=%d\r\n">(
                 static_cast<int>(feedback.competition),
                 static_cast<int>(feedback.referee.stage),
@@ -664,6 +989,7 @@ void LauncherHardware::OnMonitor() {
     if (feedback.shot.number != printed_shot_) {
         printed_shot_ = feedback.shot.number;
         LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
         if (feedback.shot.source == LatchSource::Press) {
             LibXR::STDIO::Printf<"Dart shot n=%u pi=%.2fmm bot=%.1fmm hold=%d chk=%d wait=%.1fs\r\n">(
                         static_cast<unsigned>(feedback.shot.number),
@@ -683,6 +1009,7 @@ void LauncherHardware::OnMonitor() {
     }
     const auto tension = tension_right_.Read();
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     LibXR::STDIO::Printf<"Dart tension R raw=%d new=%d n=%u age=%ums\r\n">(
                 static_cast<int>(tension.raw), static_cast<int>(tension.updated),
                 static_cast<unsigned>(tension.samples), static_cast<unsigned>(tension.age_ms));
@@ -692,17 +1019,34 @@ void LauncherHardware::OnMonitor() {
     printed_tension_left_ = rs485.left.samples;
     printed_tension_right_ = rs485.right.samples;
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     LibXR::STDIO::Printf<"Dart rs485 L raw=%d new=%d n=%u to=%u ex=%u err=%u age=%ums\r\n">(
                 static_cast<int>(rs485.left.raw), left_new,
                 static_cast<unsigned>(rs485.left.samples), static_cast<unsigned>(rs485.left.timeouts),
                 static_cast<unsigned>(rs485.left.exceptions), static_cast<unsigned>(rs485.left.errors),
                 static_cast<unsigned>(rs485.left.age_ms));
     LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
     LibXR::STDIO::Printf<"Dart rs485 R raw=%d new=%d n=%u to=%u ex=%u err=%u age=%ums\r\n">(
                 static_cast<int>(rs485.right.raw), right_new,
                 static_cast<unsigned>(rs485.right.samples), static_cast<unsigned>(rs485.right.timeouts),
                 static_cast<unsigned>(rs485.right.exceptions), static_cast<unsigned>(rs485.right.errors),
                 static_cast<unsigned>(rs485.right.age_ms));
+    LibXR::Thread::Sleep(20);
+    if (host_port_.MuteTextMonitor()) { return; }
+    // 视觉只读状态：仅显示，不参与控制/安全；离线或异常不会触发故障。
+    const VisionSnapshot vis = host_port_.GetVisionSnapshot(LibXR::Timebase::GetMilliseconds());
+    LibXR::STDIO::Printf<"Dart vis on=%d st=%u yaw=%.4f(%.2fdeg) dir=%u dist=%u toff=%u age=%ums ok=%u inv=%u\r\n">(
+                static_cast<int>(vis.online),
+                static_cast<unsigned>(vis.frame.state),
+                static_cast<float>(vis.frame.yaw_rad),
+                static_cast<float>(vis.frame.yaw_rad * 180.0 / kPi),
+                static_cast<unsigned>(vis.frame.direction),
+                static_cast<unsigned>(vis.frame.distance_mode),
+                static_cast<unsigned>(vis.frame.t_offset_ms),
+                static_cast<unsigned>(vis.age_ms),
+                static_cast<unsigned>(vis.rx_ok),
+                static_cast<unsigned>(vis.rx_invalid));
 }
 
 void LauncherHardware::WarnNotInstalled(double now) {
@@ -719,19 +1063,42 @@ void LauncherHardware::Cock(bool decock) {
     } else if constexpr (!kCockEnabled) {
         // 锁止舵机单独供电、锁止位置实测之前，先拒绝上膛。
         XR_LOG_WARN("上膛未开放");
-    } else {
-        if (!state_.all_homed) {
-            XR_LOG_WARN("轴未全部回零，拒绝上膛");
-        } else if (decock) {
+    } else if (decock) {
+        if (!state_.slider_homed) {
+            XR_LOG_WARN("滑块未回零，拒绝退膛");
+        } else {
             XR_LOG_INFO("退膛");
             sequence_.CommandDecock();
+        }
+    } else if (state_.latch_state == LatchState::Unknown && !state_.all_homed) {
+        if (!state_.slider_homed) {
+            XR_LOG_WARN("滑块未回零，拒绝探测");
         } else if (!state_.launch_allowed) {
-            // 比赛流程已经丢掉这类请求；这里是最后一道，阶段不对绝不上膛（R50）。
             XR_LOG_WARN("当前阶段不许上膛");
         } else {
-            // 流程展开前继续保持，实际 SetSlider 接管目标时再退出保持。
-            sequence_.CommandCock();
+            XR_LOG_INFO("未全回零，仅探测锁止状态");
+            sequence_.CommandProbe();
         }
+    } else if (!state_.all_homed) {
+        char missing[24]{};
+        std::size_t len = 0;
+        const auto append = [&](const char *tag) {
+            if (len > 0 && len + 1 < sizeof(missing)) { missing[len++] = '/'; }
+            for (const char *p = tag; *p && len + 1 < sizeof(missing); ++p) { missing[len++] = *p; }
+        };
+        if (kSliderInstalled && !slider_left_.Axis().Homed()) { append("sl"); }
+        if (kSliderInstalled && !slider_right_.Axis().Homed()) { append("sr"); }
+        if (kPitchInstalled && !pitch_.Axis().Homed()) { append("pi"); }
+        if (kYawInstalled && !yaw_.Axis().Homed()) { append("ya"); }
+        if (kArmInstalled && !arm_.Axis().Homed()) { append("ar"); }
+        XR_LOG_WARN("未回零(%s) latch=%d 拒上膛", len > 0 ? missing : "none",
+                    static_cast<int>(state_.latch_state));
+    } else if (!state_.launch_allowed) {
+        // 比赛流程已经丢掉这类请求；这里是最后一道，阶段不对绝不上膛（R50）。
+        XR_LOG_WARN("当前阶段不许上膛");
+    } else {
+        // 流程展开前继续保持，实际 SetSlider 接管目标时再退出保持。
+        sequence_.CommandCock();
     }
 }
 
@@ -772,10 +1139,18 @@ LauncherHardware::HomeStartResult LauncherHardware::StartHome(ManualGroup group,
         return HomeStartResult::BlockedBySliderHold;
     }
     switch (group) {
-    case ManualGroup::Aim:
-        if constexpr (kYawInstalled) { yaw_.Axis().StartHome(); }
-        if constexpr (kPitchInstalled) { pitch_.Axis().StartHome(); }
+    case ManualGroup::Aim: {
+        const bool need_yaw = kYawInstalled && !yaw_.Axis().Homed();
+        const bool need_pitch = kPitchInstalled && !pitch_.Axis().Homed();
+        const bool any_missing = need_yaw || need_pitch;
+        if constexpr (kYawInstalled) {
+            if (!any_missing || need_yaw) { yaw_.Axis().StartHome(); }
+        }
+        if constexpr (kPitchInstalled) {
+            if (!any_missing || need_pitch) { pitch_.Axis().StartHome(); }
+        }
         return HomeStartResult::Started;
+    }
     case ManualGroup::Slider:
         stop_hold_ = false;
         if constexpr (kSliderInstalled) {
@@ -792,14 +1167,16 @@ LauncherHardware::HomeStartResult LauncherHardware::StartHome(ManualGroup group,
     return HomeStartResult::NotInstalled;
 }
 
-void LauncherHardware::Manual(const ModeCommand &command, double dt, double now) {
+void LauncherHardware::Manual(const ModeCommand &raw_command, double dt, double now) {
+    ModeCommand command = raw_command;
+    ApplyRuntimeManualSpeeds(command, active_params_);
     // 未选中的组停止点动；回零中的轴由其状态机接管。
     if (kYawInstalled && !Homing(yaw_.Axis())) {
         yaw_.Axis().Jog(command.yaw_rate);
     }
     if (kPitchInstalled && !Homing(pitch_.Axis())) { pitch_.Axis().Jog(command.pitch_rate); }
     if constexpr (kArmInstalled) {
-        if (!Homing(arm_.Axis())) { arm_.Axis().Jog(command.arm_rate); }
+        if (!Homing(arm_.Axis()) && (!host_actuators_.HasLease(1) || command.arm_rate != 0)) { arm_.Axis().Jog(command.arm_rate); }
     }
     if ((command.group == ManualGroup::Aim && !kPitchInstalled && !kYawInstalled &&
          (command.yaw_rate != 0 || command.pitch_rate != 0)) ||
@@ -836,7 +1213,6 @@ void LauncherHardware::Manual(const ModeCommand &command, double dt, double now)
             if (!lock_raw_enabled_) {
                 // 首次非零输入时才使能通道，先转到实测行程中间，避免上电猛转，也不顶限位。
                 lock_raw_pulse_ = kLockBootPulseUs;
-                lock_.PwmRef().SetConfig({static_cast<std::uint32_t>(kServoFrequency)});
                 lock_.PwmRef().SetDutyCycle(static_cast<float>(lock_raw_pulse_ / 20000.0));
                 lock_.PwmRef().Enable();
                 lock_raw_enabled_ = true;
@@ -867,8 +1243,8 @@ void LauncherHardware::Manual(const ModeCommand &command, double dt, double now)
                 if (!crank_raw_enabled_) {
                     // 首次非零输入时才使能通道，先转到中位 1500 µs，避免上电按 500 µs 顶到 270° 行程一端。
                     crank_raw_pulse_ = kCrankBootPulseUs;
-                    // 不再设频率：TIM1、TIM8 上电时 CubeMX 已配成 50 Hz；推杆和锁止共用 TIM8，
-                    // 这里再 SetConfig 会重新初始化定时器，锁止舵机的脉冲会被打断一下。
+                    // 不再设频率：推杆现与电磁铁共用 TIM1，上电时 CubeMX 已配成 50 Hz；
+                    // 这里再 SetConfig 会重置 TIM1，既改写周期也会打断脉冲。
                     crank_.PwmRef().SetDutyCycle(static_cast<float>(crank_raw_pulse_ / 20000.0));
                     crank_.PwmRef().Enable();
                     crank_raw_enabled_ = true;
@@ -967,5 +1343,8 @@ void LauncherHardware::StopMotors(bool hold) {
     }
     if (!yaw_.Axis().HoldPosition()) { yaw_.Axis().Stop(); }
     arm_.Axis().Stop();
+    lock_.HoldCurrent();
+    crank_.HoldCurrent();
+    host_crank_target_ = crank_raw_pulse_;
 }
 }

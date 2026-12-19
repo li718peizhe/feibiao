@@ -117,6 +117,9 @@ public:
     double Maximum() const { return boundaries_valid_ ? span_ / 2 - config_.end_margin : config_.maximum; }
     // 把外部堵转限流后的电流反馈给速度环，未限流时不改变状态。
     void TrackLimitedCurrent(int requested, int actual);
+    // 运行期更新串级 PID 增益与双端回中速度（仅在允许调参时调用）。
+    void SetGains(PidGains position, PidGains speed);
+    void SetCenterSpeed(double speed);
 private:
     int StepDualHome(double dt, bool fresh);
     bool Contact(double dt, int command, bool fresh);

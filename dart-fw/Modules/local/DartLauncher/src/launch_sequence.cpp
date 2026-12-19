@@ -12,8 +12,16 @@ void LaunchSequence::Reset() {
     fault_ = SafetyFault::None;
     shots_ = 0;
     label_ = "空闲";
+    fault_step_ = "无";
     last_time_ = -1;
     paused_ = false;
+}
+
+void LaunchSequence::ClearReloadState() {
+    fetch_holding_ = false;
+    fetch_held_side_ = 0;
+    prefetch_held_side_ = 0;
+    prefetch_supported_side_ = 0;
 }
 
 void LaunchSequence::Cancel() {
@@ -22,6 +30,7 @@ void LaunchSequence::Cancel() {
     paused_ = false;
     decocking_ = false;
     cocking_ = false;
+    probing_ = false;
     fetch_test_ = false;
     release_window_ = false;
     bottom_found_ = false;
@@ -29,7 +38,7 @@ void LaunchSequence::Cancel() {
     push_start_ = 0;
     bottom_window_start_ = -1;
     const SafetyState state = io_.State();
-    if (prefetch_held_side_ != 0) { io_.SetCrank(state.crank); }
+    if (std::isfinite(state.crank)) { io_.SetCrank(state.crank); }
     prefetch_supported_side_ = 0;
     io_.StopMotors(Safety::SliderMustHold(state));
     label_ = "手动控制";
@@ -83,10 +92,13 @@ bool LaunchSequence::Prepend(const Step *steps, int count) {
 }
 
 void LaunchSequence::Fail(SafetyFault fault) {
+    // 先留住失败时的步骤名，后面 label_ 要改写成故障原因。
+    fault_step_ = has_current_ ? current_.name : label_;
     size_ = 0;
     has_current_ = false;
     decocking_ = false;
     cocking_ = false;
+    probing_ = false;
     fetch_test_ = false;
     release_window_ = false;
     fault_ = fault;
@@ -96,7 +108,7 @@ void LaunchSequence::Fail(SafetyFault fault) {
     bottom_window_start_ = -1;
     label_ = Safety::Message(fault);
     const SafetyState state = io_.State();
-    if (prefetch_held_side_ != 0) { io_.SetCrank(state.crank); }
+    if (std::isfinite(state.crank)) { io_.SetCrank(state.crank); }
     prefetch_supported_side_ = 0;
     io_.StopMotors(Safety::SliderMustHold(state));
 }
@@ -112,8 +124,20 @@ bool LaunchSequence::CommandCock() {
     return added;
 }
 
+bool LaunchSequence::CommandProbe() {
+    const SafetyState state = io_.State();
+    if (!Accept() || !state.slider_homed || state.latch_state != LatchState::Unknown) {
+        return false;
+    }
+    const Step step{"探测", Action::Probe, Condition::Probe, kProbePosition, kProbeTimeout};
+    const bool added = Append(&step, 1);
+    probing_ = added;
+    return added;
+}
+
 bool LaunchSequence::CommandDecock() {
-    if (!Accept() || io_.State().latch_state != LatchState::Latched) {
+    const SafetyState state = io_.State();
+    if (!Accept() || !state.slider_homed || state.latch_state != LatchState::Latched) {
         return false;
     }
     const Step steps[]{
@@ -135,6 +159,8 @@ bool LaunchSequence::CommandLoad() {
     if (!Append(&step, 1)) {
         return false;
     }
+    // 装填/换弹也算上膛流程：比赛结算时不能中途取消，要锁住以后再退膛。
+    cocking_ = true;
     if (io_.State().latch_state == LatchState::Unknown) {
         ProbeSteps();
     }
@@ -163,6 +189,23 @@ bool LaunchSequence::CommandFire() {
     }
     FireSteps(false);
     return fault_ == SafetyFault::None;
+}
+
+bool LaunchSequence::CommandFireAndReload() {
+    if (!Accept()) {
+        return false;
+    }
+    const SafetyFault blocker = Safety::FirePreparationBlocker(Snapshot());
+    if (blocker != SafetyFault::None) {
+        Fail(blocker);
+        return false;
+    }
+    FireSteps(false);
+    if (fault_ != SafetyFault::None) {
+        return false;
+    }
+    const Step step{"自动换弹上膛", Action::Reload, Condition::Immediate};
+    return Append(&step, 1);
 }
 
 bool LaunchSequence::CommandSalvo(int count) {
@@ -223,11 +266,9 @@ void LaunchSequence::ExpandCock() {
 }
 
 void LaunchSequence::LoadSteps() {
-    const bool from_right = inventory_.HeldSide() > 0;
     const Step steps[]{
         {"装填：推杆收起", Action::Crank, Condition::Crank, 0, kServoTimeout},
-        {from_right ? "装填：摆臂回 +1.5°" : "装填：摆臂回 +2.0°", Action::Arm, Condition::Arm,
-         Radians(from_right ? 1.5 : 2.0), kArmTimeout},
+        {"装填：摆臂回 +2.5°", Action::Arm, Condition::Arm, Radians(2.5), kFetchArmTimeout},
         {"装填：滑块下到锁止位上方", Action::Slider, Condition::Approach, kProbePosition, kPressTimeout},
         {"装填：滑块把发射机构带下去", Action::Press, Condition::Pressed, kPressSearchLimit, kPressTimeout},
         {"装填：张开夹爪", Action::Lock, Condition::Lock, kLockOpen, kServoTimeout},
@@ -279,13 +320,14 @@ void LaunchSequence::FetchSteps(int side, double park) {
         {"取镖：磁铁断电吸持", Action::Magnet, Condition::Immediate, 0},
         {"取镖：推杆收起", Action::Crank, Condition::Crank, 0, kServoTimeout},
         {side > 0 ? "取镖：摆到右侧镖座" : "取镖：摆到左侧镖座", Action::Arm,
-         Condition::Arm, side > 0 ? kFetchRight : kFetchLeft, kArmTimeout},
+         Condition::Arm, side > 0 ? kFetchRight : kFetchLeft, kFetchArmTimeout},
         {"取镖：下探", Action::Crank, Condition::Crank, side > 0 ? kCrankFetchRight : kCrankFetchLeft, kServoTimeout},
         {"取镖：等磁铁吸稳", Action::Grip, Condition::Wait, kFetchGripTime, kFetchGripTime + 1, side},
         {"取镖：抬起", Action::Crank, Condition::Crank, 0,
          kServoTimeout + (side > 0 ? kCrankFetchRight : kCrankFetchLeft) / kCrankLiftSpeed, 0, kCrankLiftSpeed},
-        {park != 0 ? "取镖：摆到待命位" : "取镖：摆回 0°", Action::Arm,
-         Condition::Arm, park, kArmTimeout}
+        {std::fabs(park - Radians(2.5)) < 1e-6 ? "取镖：摆回 +2.5°" :
+         (park != 0 ? "取镖：摆到待命位" : "取镖：摆回 0°"), Action::Arm,
+         Condition::Arm, park, kFetchArmTimeout}
     };
     Prepend(steps, 7);
 }
@@ -296,7 +338,7 @@ void LaunchSequence::LiftPrefetch(int side, double park) {
         {"取镖：抬起", Action::LiftPrefetch, Condition::Crank, 0,
          kServoTimeout + crank / kCrankLiftSpeed, 0, kCrankLiftSpeed},
         {park != 0 ? "取镖：摆到待命位" : "取镖：摆回 0°", Action::Arm,
-         Condition::Arm, park, kArmTimeout}
+         Condition::Arm, park, kFetchArmTimeout}
     };
     Prepend(steps, 2);
 }
@@ -340,6 +382,11 @@ void LaunchSequence::ExpandLoad() {
         return;
     }
     if (inventory_.Seated() && state.latch_state == LatchState::Latched) {
+        if (!io_.SliderAt(kSliderPark, kSliderTolerance, kSliderVelocityTolerance)) {
+            const Step step{"上膛：滑块回位", Action::Slider, Condition::Parked,
+                            kSliderPark, kReturnTimeout};
+            Prepend(&step, 1);
+        }
         return;
     }
     if (inventory_.Seated() && state.latch_state != LatchState::Latched) {
@@ -360,7 +407,7 @@ void LaunchSequence::ExpandLoad() {
     if (side != 0) {
         const Step retry{"装填", Action::Load, Condition::Immediate};
         if (Prepend(&retry, 1)) {
-            FetchSteps(side, 0);
+            FetchSteps(side, Radians(2.5));
         }
     } else if (!inventory_.Seated()) {
         Fail(SafetyFault::NoDarts);
@@ -378,7 +425,7 @@ void LaunchSequence::ExpandPrefetch() {
             {"取镖：磁铁断电吸持", Action::Magnet, Condition::Immediate, 0},
             {"取镖：推杆收起", Action::Crank, Condition::Crank, 0, kServoTimeout},
             {side > 0 ? "取镖：摆到右侧镖座" : "取镖：摆到左侧镖座", Action::Arm,
-             Condition::Arm, side > 0 ? kFetchRight : kFetchLeft, kArmTimeout},
+             Condition::Arm, side > 0 ? kFetchRight : kFetchLeft, kFetchArmTimeout},
             {"取镖：下探", Action::Crank, Condition::Crank, side > 0 ? kCrankFetchRight : kCrankFetchLeft, kServoTimeout},
             {"取镖：等磁铁吸稳", Action::PrefetchGrip, Condition::Wait, kFetchGripTime, kFetchGripTime + 1, side}
         };
@@ -401,7 +448,7 @@ void LaunchSequence::ExpandStandby() {
     if (inventory_.Held() && std::fabs(state.arm) < kStandby - Radians(1)) {
         const int side = inventory_.HeldSide() == 0 ? 1 : inventory_.HeldSide();
         steps[count++] = {"发射：吸着的镖摆开", Action::Arm, Condition::Arm,
-                          side * kStandby, kArmTimeout};
+                          side * kStandby, kFetchArmTimeout};
     }
     Prepend(steps, count);
 }
@@ -426,6 +473,11 @@ void LaunchSequence::Enter() {
         break;
     case Action::Load:
         ExpandLoad();
+        break;
+    case Action::Reload:
+        if (inventory_.Remaining() > 0 && !inventory_.Seated()) {
+            ExpandLoad();
+        }
         break;
     case Action::Prefetch:
         ExpandPrefetch();
@@ -616,6 +668,13 @@ bool LaunchSequence::Done() {
             latch_record_.check_current = check_current_max_;
             latch_time_ = last_time_;
         }
+        if (result == LatchState::Released && probing_) {
+            const Step steps[]{
+                {"探测：张开夹爪", Action::Lock, Condition::Lock, kLockOpen, kServoTimeout},
+                {"探测：滑块慢慢回位", Action::Rise, Condition::Parked, kSliderPark, kDecockTimeout}
+            };
+            return Prepend(steps, 2);
+        }
         const Step step = result == LatchState::Released ?
             Step{"探测：张开夹爪", Action::Lock, Condition::Lock, kLockOpen, kServoTimeout} :
             Step{"探测：滑块回位", Action::Slider, Condition::Parked, kSliderPark, kReturnTimeout};
@@ -722,8 +781,9 @@ void LaunchSequence::Tick(double now, bool powered) {
         Fail(SafetyFault::MotorOffline);
         return;
     }
-    // 取镖试运行只动摆臂、推杆和磁铁，摆臂建没建零点由适配层在开始前检查。
-    if (!state.all_homed && !fetch_test_) {
+    // 取镖试运行只动摆臂、推杆和磁铁，摆臂建没建零点由适配层在开始前检查；
+    // 独立探测与退膛只动滑块和锁止舵机，只要求滑块已回零。
+    if ((decocking_ || probing_) ? !state.slider_homed : (!state.all_homed && !fetch_test_)) {
         Fail(SafetyFault::NotHomed);
         return;
     }
@@ -774,6 +834,7 @@ void LaunchSequence::Tick(double now, bool powered) {
             label_ = "空闲";
             decocking_ = false;
             cocking_ = false;
+            probing_ = false;
             // 取镖试运行做完一发：下一发换另一边。
             if (fetch_test_) { fetch_side_ = -fetch_side_; }
             fetch_test_ = false;

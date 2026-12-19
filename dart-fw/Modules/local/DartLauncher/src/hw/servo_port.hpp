@@ -11,9 +11,11 @@ public:
     // initial、offset 为 rad，direction 为方向系数。
     // enabled=false 时不初始化 PWM 通道，Update/SetTarget 直接返回。
     ServoPort(LibXR::PWM &pwm, double initial, double offset, double direction,
-              bool enabled = true);
+              bool enabled = true, bool configure_pwm = true);
     // 设置机构角 rad，非法值由 ServoRamp 拒绝；speed 为这一段的角速度 rad/s，0 表示按 kServoSpeed。
     void SetTarget(double angle, double speed = 0);
+    bool SetTargetPulseUs(double pulse_us, double speed_rad_s = 0);
+    void HoldCurrent();
     // 用 dt（s）推进角度估计并输出脉宽。
     void Update(double dt);
     // 查询 rad 到位条件和当前限速角度。

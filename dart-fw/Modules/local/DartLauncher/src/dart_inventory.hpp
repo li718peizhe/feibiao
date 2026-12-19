@@ -10,6 +10,8 @@ public:
     DartInventory();
     // 操作手恢复满装，开机磁铁上的镖来源记为 0。
     void ResetFull();
+    // 换弹机构启动测试：发射座和左右镖座各一发，磁铁为空。
+    void ResetSeatedHolders();
     // 两发测试：发射座和左镖座各一发。
     void ResetSeatedLeft();
     // 没装换弹机构时用：只记发射机构上那一发，摆臂和两侧镖座都记为空。

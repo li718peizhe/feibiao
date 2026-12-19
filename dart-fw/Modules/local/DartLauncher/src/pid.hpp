@@ -19,6 +19,8 @@ public:
     void BleedIntegral(double fraction);
     // 当前积分，单位同输出。
     double Integral() const { return integral_; }
+    // 运行期更新增益并按新 max_iout 夹紧积分。
+    void SetGains(PidGains gains);
 private:
     PidGains gains_;
     double integral_ = 0, last_error_ = 0;
@@ -42,6 +44,8 @@ public:
     double Position(double target_counts, double counts);
     // 速度环，输入转子 rpm，输出原始电流值。
     int Speed(double reference_rpm, double rpm, int current_limit);
+    // 运行期更新位置环与速度环增益。
+    void SetGains(PidGains position, PidGains speed);
 private:
     Pid position_, speed_;
     int command_max_;

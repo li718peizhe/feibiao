@@ -1,13 +1,17 @@
 // LibXR 机构实现：把五个电机、三个 PWM 和裁判/遥控输入接到 LauncherIo。
 #pragma once
 #include "launcher_io.hpp"
+#include "actuator_control.hpp"
 #include "launch_sequence.hpp"
+#include "buzzer_pattern.hpp"
 #include "match_flow.hpp"
 #include "motor_port.hpp"
 #include "servo_port.hpp"
 #include "magnet_port.hpp"
 #include "hx711_port.hpp"
 #include "tension_port.hpp"
+#include "host_port.hpp"
+#include "tunable_params.hpp"
 #include "magnet_guard.hpp"
 #include "remote_port.hpp"
 #include "referee_port.hpp"
@@ -22,7 +26,7 @@
 namespace dart {
 class LauncherHardware final : public LauncherIo {
 public:
-    // 电机引用和 CAN/反馈 ID 必须匹配 YAML；PWM 分别为锁止、推杆、电磁铁。
+    // 电机引用和 CAN/反馈 ID 必须匹配 YAML；PWM 分别为锁止、推杆、电磁铁、蜂鸣器。
     LauncherHardware(RMMotor &slider_left, RMMotor &slider_right, RMMotor &pitch,
                      RMMotor &yaw, RMMotor &arm, LibXR::CAN &can_slider,
                      LibXR::CAN &can_pitch, LibXR::CAN &can_yaw, LibXR::CAN &can_arm,
@@ -30,7 +34,7 @@ public:
                      std::uint32_t pitch_id, std::uint32_t yaw_id, std::uint32_t arm_id,
                      Referee &referee, LibXR::UART &dbus, LibXR::PWM &lock_pwm,
                      LibXR::PWM &crank_pwm, LibXR::PWM &magnet_pwm,
-                     LibXR::UART &tension_uart);
+                     LibXR::UART &tension_uart, LibXR::PWM &buzzer_pwm);
     // 控制线程每 1 ms 调用，dt 使用 s，now 为单调启动时间 s。
     void Tick(double now, double dt);
     // 由控制线程在每拍 Tick 前后计时后调用，统计平均/最长耗时和迟唤醒次数。
@@ -72,12 +76,20 @@ public:
 private:
     enum class HomeStartResult : std::uint8_t { Started, NotInstalled, BlockedBySliderHold };
     void RefreshState(double now);
+    // 任意故障时非阻塞间歇鸣叫蜂鸣器，并在故障上升沿打印三条短诊断日志。
+    void UpdateBuzzer(double now);
+    ParamWriteGate BuildParamGate() const;
+    void PublishHostSnapshot(double now);
+    void ProcessHostActuators();
+    void HoldHostActuators(std::uint8_t mask);
+    HostActuatorArbitrator host_actuators_;
+    double host_crank_target_ = 0, host_crank_speed_ = kCrankPulseRate;
     HomeStartResult StartHome(ManualGroup group, double now);
     // 装弹组拨轮往上 2 s：检查推杆标定、摆臂零点、温度和上一发放没放，再取下一发（左右轮流）。
     void StartFetchTest(double now);
     // 未安装机构的回零或摇杆请求共用每秒一次的提示，now 单位 s。
     void WarnNotInstalled(double now);
-    // 上膛（decock 为假）或退膛的共同前提：锁止舵机标定过、上膛已开放、全部回零；上膛还要当前阶段允许。
+    // 退膛（decock 为真）与未知态独立探测仅要求滑块回零；正式上膛仍要求全部回零且当前阶段允许。
     void Cock(bool decock);
     void Manual(const ModeCommand &command, double dt, double now);
     static AxisConfig SliderConfig();
@@ -86,18 +98,30 @@ private:
     static AxisConfig ArmConfig();
     SafetyState state_{};
     Safety safety_{};
+    TunableParamStore params_{};
+    RuntimeParams active_params_{};
+    std::uint32_t applied_params_version_ = 1;
+    TensionPort tension_rs485_;
+    HostPort host_port_;
     MotorPort slider_left_, slider_right_, pitch_, yaw_, arm_;
     StallGuard arm_stall_{kArmStallCurrent, kArmStallRpm, kArmStallTime};
     SliderPair slider_pair_;
     ServoPort lock_, crank_;
     MagnetPort magnet_;
     Hx711Port tension_right_;
-    TensionPort tension_rs485_;
     std::uint32_t printed_tension_left_ = 0, printed_tension_right_ = 0;
     RemotePort remote_;
     RefereePort referee_;
     DartInventory inventory_;
     LaunchSequence sequence_;
+    // 蜂鸣器与 buzzer_alarm 共用 pwm_tim4_ch3；故障时由这里非阻塞间歇鸣叫。
+    LibXR::PWM &buzzer_pwm_;
+    BuzzerPattern buzzer_;
+    bool buzzer_pwm_on_ = false;
+    bool buzzer_pwm_configured_ = false;
+    // 上电后首次进入无故障（遥控在线、电机在线）后置真；就绪后的任意故障都鸣叫。
+    bool ever_ready_ = false;
+    SafetyFault prev_fault_ = SafetyFault::None;
     ModeLogic mode_;
     MatchFlow match_;
     ModeCommand command_{};
@@ -107,6 +131,7 @@ private:
     // 启动以来收到过裁判数据就持续启用比赛检查，掉线和故障复位不清除。
     bool referee_seen_ = false;
     bool stop_hold_ = false, previous_slider_homed_ = false;
+    bool prev_output_enabled_ = false;
     // 锁止舵机未标定时的原始脉宽模式状态。
     bool lock_raw_enabled_ = false;
     double lock_raw_pulse_ = 0;
@@ -160,6 +185,7 @@ private:
     SafetyState monitor_state_{};
     Mode monitor_mode_ = Mode::Powerless;
     const char *monitor_step_ = "空闲";
+    const char *monitor_fault_step_ = "无";
     int monitor_inventory_ = 4;
     RefereeInput referee_input_{};
     RemoteInput remote_input_{};

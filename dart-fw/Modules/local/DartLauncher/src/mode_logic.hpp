@@ -37,6 +37,8 @@ struct ModeCommand {
     bool home_aim = false, home_slider = false, cock_request = false, fire = false, salvo = false;
     bool magnet_toggle = false; // 装弹组拨轮负向保持 2 s：手动切换电磁铁通断，台架测试用。
     bool fetch_request = false; // 装弹组拨轮正向保持 2 s：空载取镖、持镖独立装填。
+    bool prepare_request = false; // 自动模式拨轮正向保持 2 s：自动归零并上膛停在待发态。
+    bool reset_inventory = false; // 自动模式拨轮负向保持 2 s：不断电重置 4 发满装库存。
     bool fault_reset = false;
     bool stop_sequence = false;
     bool leave_manual = false; // 这一次从手动切到别的模式，适配层据此停掉手动点动。

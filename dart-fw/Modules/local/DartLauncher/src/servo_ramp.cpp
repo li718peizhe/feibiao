@@ -23,4 +23,11 @@ double ServoRamp::PulseUs(double angle, double offset, double direction) {
     return kServoPulseMin + Clamp(mapped, 0, kServoRange) / kServoRange *
         (kServoPulseMax - kServoPulseMin);
 }
+double ServoRamp::AngleFromPulseUs(double pulse_us, double offset, double direction) {
+    const double span = kServoPulseMax - kServoPulseMin;
+    if (!std::isfinite(pulse_us) || !std::isfinite(offset) || !std::isfinite(direction) ||
+        std::fabs(direction) < 1e-12 || span <= 0) { return 0; }
+    const double mapped = Clamp((pulse_us - kServoPulseMin) / span * kServoRange, 0, kServoRange);
+    return (mapped - offset) / direction;
+}
 }

@@ -61,7 +61,9 @@ ModeCommand ModeLogic::Update(const RemoteInput &r, const RefereeInput &f, doubl
             out.crank_rate = y * kServoSpeed;
             break;
         }
-        if (previous_mode_ != Mode::Manual || previous_group_ != out.group) {
+    }
+    if (out.mode == Mode::Manual || out.mode == Mode::Automatic) {
+        if (previous_mode_ != out.mode || (out.mode == Mode::Manual && previous_group_ != out.group)) {
             wheel_time_ = 0;
             wheel_sent_ = false;
         }
@@ -74,13 +76,19 @@ ModeCommand ModeLogic::Update(const RemoteInput &r, const RefereeInput &f, doubl
         if (direction != 0) {
             wheel_time_ += dt;
             if (wheel_time_ >= kHomeWheelTime && !wheel_sent_) {
-                // 正向在瞄准组同时回零瞄准与滑块，在滑块组仅回零滑块，在装弹组是自动取镖试运行（摆臂按编码器绝对角，不用回零）。
-                out.home_aim = direction > 0 && out.group == ManualGroup::Aim;
-                out.home_slider = direction > 0 && (out.group == ManualGroup::Aim || out.group == ManualGroup::Slider);
-                out.fetch_request = direction > 0 && out.group == ManualGroup::Loading;
-                out.cock_request = direction < 0 && out.group == ManualGroup::Slider;
-                // 负向在滑块组是上膛，在装弹组是切换电磁铁；和回零、上膛一样每次保持只出一次。
-                out.magnet_toggle = direction < 0 && out.group == ManualGroup::Loading;
+                if (out.mode == Mode::Manual) {
+                    // 正向在瞄准组同时回零瞄准与滑块，在滑块组仅回零滑块，在装弹组是自动取镖试运行（摆臂按编码器绝对角，不用回零）。
+                    out.home_aim = direction > 0 && out.group == ManualGroup::Aim;
+                    out.home_slider = direction > 0 && (out.group == ManualGroup::Aim || out.group == ManualGroup::Slider);
+                    out.fetch_request = direction > 0 && out.group == ManualGroup::Loading;
+                    out.cock_request = direction < 0 && out.group == ManualGroup::Slider;
+                    // 负向在滑块组是上膛，在装弹组是切换电磁铁；和回零、上膛一样每次保持只出一次。
+                    out.magnet_toggle = direction < 0 && out.group == ManualGroup::Loading;
+                } else {
+                    // 自动模式下拨轮正向 = 自动归零准备，负向 = 不断电重置 4 发满装库存；都只触发一次。
+                    out.prepare_request = direction > 0;
+                    out.reset_inventory = direction < 0;
+                }
                 wheel_sent_ = true;
             }
         } else {

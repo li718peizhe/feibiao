@@ -239,6 +239,16 @@ int MotorAxis::CurrentLimit() const {
 void MotorAxis::TrackLimitedCurrent(int requested, int actual) {
     loop_.TrackLimitedOutput(requested, actual);
 }
+void MotorAxis::SetGains(PidGains position, PidGains speed) {
+    config_.position_gains = position;
+    config_.speed_gains = speed;
+    loop_.SetGains(position, speed);
+}
+void MotorAxis::SetCenterSpeed(double speed) {
+    if (std::isfinite(speed) && speed > 0) {
+        config_.center_speed = speed;
+    }
+}
 double MotorAxis::GravityFeedforward() const {
     const double position = Position();
     double current = config_.gravity_current * std::sin(position - config_.gravity_zero);
@@ -393,8 +403,10 @@ int MotorAxis::Update(double dt, bool enabled, bool online) {
             loop_.Reset();
             return 0;
         }
+        // 后退阶段远离挡块，放开到正常电流上限（寻端 Seeking 顶挡块仍保持 low_limit）。
         return static_cast<int>(Clamp(
-            loop_.Update(PositionToCounts(target_), counts_, rpm_), -low_limit, low_limit));
+            loop_.Update(PositionToCounts(target_), counts_, rpm_),
+            -config_.current_limit, config_.current_limit));
     }
     if (holding_) {
         return static_cast<int>(Clamp(loop_.Update(PositionToCounts(hold_target_), counts_, rpm_),

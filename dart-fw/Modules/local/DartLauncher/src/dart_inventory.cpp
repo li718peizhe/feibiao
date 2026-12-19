@@ -13,9 +13,12 @@ void DartInventory::ResetFull() {
     fault_ = false;
     manual_ = false;
 }
-void DartInventory::ResetSeatedLeft() {
+void DartInventory::ResetSeatedHolders() {
     ResetFull();
     held_ = false;
+}
+void DartInventory::ResetSeatedLeft() {
+    ResetSeatedHolders();
     right_ = false;
 }
 void DartInventory::ResetManual() {

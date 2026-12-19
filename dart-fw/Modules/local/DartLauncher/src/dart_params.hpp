@@ -103,7 +103,7 @@ constexpr double kCockBottom = -0.2990; // 名义值：只用来算找底下限�
 constexpr double kCockLift = 0.0015; // m，找到底后往上留的距离，和 2q 一样；待标定。
 constexpr double kCockPosition = kCockBottom + kCockLift; // 名义值：只用来算找底下限、退膛超时和测试；实际锁止位置每次由找底决定。
 constexpr double kPressSearchLimit = kCockBottom - 0.040; // m，找底最低压到名义硬底下面 40 mm；待标定。
-constexpr double kLoadPosition = -0.19720; // 2026-11-14 实测：左 −197.52 mm、右 −196.88 mm，近 0° 放镖落座且收杆不带起。
+constexpr double kLoadPosition = -0.15760; // 2026-11-30 重装换弹机构实测：左 −0.1583 m、右 −0.1569 m（均 −0.15760 m）。
 constexpr double kPitchTop = 0.100;
 constexpr double kPitchTravel = 0.180;
 constexpr double kPitchEndMargin = 0.005; // m，上下端软限位都离机械端留 5 mm，实测行程以后再改，待标定。
@@ -115,10 +115,10 @@ constexpr double kYawMax = Radians(12);
 // 2026-11-11 装车后无力手转实测（站在发射架后面、面朝发射方向；往右 raw 变大，和右为正一致，reverse 不用改）：
 // 装填位 raw 1942；左镖座 1021（-40.5°），往左快碰到 820（-49.3°）；右镖座 2993（+46.2°），往右快碰到 3183（+54.5°）。
 constexpr double kArmMin = Radians(-45); // 左镖座和左边碰撞点的中间。
-constexpr double kArmMax = Radians(50); // 右镖座和右边碰撞点的中间。
+constexpr double kArmMax = Radians(52); // 2026-11-30 按用户要求由 50° 放宽至 52°（右碰撞点约 54.5°）。
 constexpr std::uint16_t kArmZeroCounts = 1942; // 0~8191，摆臂在装填位（放镖角，0 rad）时的编码器原始值。
-constexpr double kFetchRight = Radians(46.35); // 11-14 自动取镖仍高约 0.03°，由 46.38° 下调。
-constexpr double kFetchLeft = Radians(-41.65); // 11-13 01:42 用户手动对准的位置（raw 994）；从约 −40.3° 起有东西往回顶，要压进去约 1.35°。自动停在 −40.5° 时磁铁对偏，10 次只吸上 2 次。
+constexpr double kFetchRight = Radians(46.7); // 2026-11-30 47.0° 略高一点，下调 0.3° 至 46.7°。
+constexpr double kFetchLeft = Radians(-38.4); // 2026-11-30 重装换弹机构实测左取镖（raw 1079）。
 constexpr double kStandby = Radians(36.16); // 2026-11-14 持镖收杆实测：左 −36.16°、右 36.04° 均有用户确认的安全间隙，取绝对值较大者。
 constexpr double kCrankRetracted = 0; // 推杆机构角 0 是收起，对应 kCrankPulseRetracted。
 constexpr double kLockClosed = 0; // rad，锁死的机构角，对应 kLockPulseClosed。
@@ -135,7 +135,7 @@ constexpr double kLockServoDirection = (kLockPulseOpen - kLockPulseClosed) /
     (kServoPulseMax - kServoPulseMin) * kServoRange / (kLockOpen - kLockClosed);
 constexpr double kLockServoOffset = (kLockPulseClosed - kServoPulseMin) /
     (kServoPulseMax - kServoPulseMin) * kServoRange - kLockServoDirection * kLockClosed;
-constexpr double kServoFrequency = 50; // Hz，锁止和推杆在 TIM8，电磁铁在 TIM1，上电时 CubeMX 都已配成 50 Hz，待确认（机械第 19 条）。
+constexpr double kServoFrequency = 50; // Hz，锁止独占 TIM8，推杆和电磁铁共用 TIM1，上电时 CubeMX 都已配成 50 Hz（机械第 19 条）。
 constexpr double kLoadRiseSpeed = 0.05; // m/s，待标定。
 constexpr double kHomeSpeed = 0.01; // m/s，yaw 用，待标定；pitch 用 kPitchHomeSpeed，转轴需显式提供 rad/s。
 constexpr double kSliderHomeSpeed = 0.03; // m/s，只给滑块用，待标定；pitch 导程只有 2 mm，不能跟着提速。
@@ -258,15 +258,16 @@ constexpr bool kYawInstalled = true; // CAN2 C610 ID2, feedback 0x202.
 // 2026-10-28 桌上测过 GM6020（CAN2，ID 1，反馈 0x205，已开电流环），零点、范围和 PID 待标定。
 // 当晚先拆下单独测推杆。2026-11-11 摆臂装上车、6020 接好后打开；零点、方向、范围已按手转实测填好（见 kArmMin 上方），
 // PID 和松手保持待装车试转。6020 不接时这里必须是 false，不然报电机离线，手动和流程都不动。
-constexpr bool kArmInstalled = false; // 2026-11-24 换弹机构临时拆除，关闭摆臂。
-// 推杆舵机 TD-8130MG（270°，500~2500 µs）。2026-10-28 桌上测：舵机单独接 PWM 排针第 7 列（C7 信号、B7 5 V、A7 地，TIM8_CH3），
-// 第 2 列（TIM1_CH2）信号正常但舵机不动，用户改到第 7 列；没装机构；
+constexpr bool kArmInstalled = true; // 2026-11-30 换弹机构重装，重新开启摆臂。
+// 推杆舵机 TD-8130MG（270°，500~2500 µs）。2026-12-14 由第 7 列（C7 信号、B7 5 V、A7 地，TIM8_CH3）
+// 换到 PWM 排针第 1 列（C1 信号 / B1 5 V / A1 地，TIM1_CH1 / PE9）：PI7 被配置为无上下拉低速，
+// 实车抽搐；PE9 为上拉高速且与锁止（TIM8_CH2）彻底分离定时器，现与电磁铁（第 3 列 TIM1_CH3）共用 TIM1。
 // 未标定时推杆角报无效值，发射会被“推杆没有收起”拦下，要打镖又没标定推杆时改回 false。
-constexpr bool kCrankInstalled = false; // 临时关闭推杆，保留任务 3q 标定脉宽。
+constexpr bool kCrankInstalled = true; // 2026-11-30 换弹机构重装，重新开启推杆。
 // 2026-11-11 打开：CNMYE1-P25/29K 断电吸持、通电消磁，经 SRD-03VDC-SL-C 继电器（IN 接 PWM 第 3 列 C3，COM 接 NO）。
 // 通电最长 kMagnetOnLimit，无力或故障立即断电吸持；按住复位键（引脚浮空）时继电器是否保持断开待台架确认。
 constexpr bool kMagnetInstalled = true;
-constexpr bool kCrankServoCalibrated = true; // 2026-11-13 任务 3q 按实测脉宽标定（见 kCrankPulseRetracted）；重装舵盘以后改回 false 重新量。
+constexpr bool kCrankServoCalibrated = true; // 2026-11-30 重装舵盘后按实测脉宽重新标定（收起 2500 / 左取 1552 / 右取 1463 / 放镖 1560，方向 -1）。
 // 三项装填参数已按手动实测回填；2026-11-14 用户确认独立自动装填现场初步通过，打开自动换弹。
 constexpr bool kLoadCalibrated = true;
 // 换弹机构三样都装好、推杆和装填位置都标定过才自动换弹；否则镖由操作手手动放，只能单发。
@@ -276,27 +277,31 @@ constexpr double kLockRawPulseMin = 1469; // µs，2026-10-15 舵盘重装后实
 constexpr double kLockRawPulseMax = 2166; // µs，2026-10-15 实测的最大张开，脉宽变大是张开，未标定时原始脉宽不高于它。
 constexpr double kLockBootPulseUs = (kLockRawPulseMin + kLockRawPulseMax) / 2; // µs，首次唤醒转到实测行程中间；PM60S 顶住限位会卡死不响应。
 constexpr double kLockPulseRate = 200; // µs/s，未标定时手动调整锁止脉宽的速率，待标定。
-constexpr double kCrankRawPulseMin = 1300; // µs，中位往下 200 µs（约 27°）；机构的安全行程量出来之前，未标定时原始脉宽不低于它。
+constexpr double kCrankRawPulseMin = 500; // µs，2026-11-30：TD-8130MG 有效脉宽下限 500 µs（低于 500 µs 舵机解码失锁乱转）；上限 2500 µs。
 constexpr double kCrankRawPulseMax = 2500; // µs，2026-11-12：1700 µs 实车只下探两三厘米，按用户要求放到舵机额定脉宽上端；到机构所需位置即停。
 constexpr double kCrankBootPulseUs = 1500; // µs，首次唤醒转到 TD-8130MG 中位；按 kCrankRetracted 输出是 500 µs，会顶到行程一端。
 constexpr double kCrankPulseRate = 200; // µs/s，未标定时手动调整推杆脉宽的速率，待标定。
-// 任务 3q：推杆按 2026-11-12 实车脉宽标定。脉宽变大往下探（方向 +1），机构角 0 是收起；
-// 机构角和脉宽按舵机 270° 对应 2000 µs 换算。取不到镖或压得太深就改两个镖位脉宽。
-constexpr double kCrankPulseRetracted = 1325; // µs，15:26 用户确认收起。
-constexpr double kCrankPulseFetchLeft = 2288; // µs，11-13 01:42 用户手动压到能吸住的深度。
-constexpr double kCrankPulseFetchRight = 2395; // µs，11-13 01:46 用户手动压到能吸住的深度；2296 时 10 次一次没吸上。
-constexpr double kCrankServoDirection = 1;
+// 2026-11-30 重装舵盘后实测脉宽标定：脉宽变小往下探（方向 -1），机构角 0 是收起（2500 µs）；
+// 机构角和脉宽按舵机 270° 对应 2000 µs 换算。取不到镖或压得太深就改对应脉宽。
+constexpr double kCrankPulseRetracted = 2500; // µs，2026-11-30 实测完全收起。
+constexpr double kCrankPulseFetchLeft = 1522; // µs，2026-11-30 1552 µs 偶发取不到，加深 30 µs（方向 -1，脉宽越小越深）。
+constexpr double kCrankPulseFetchRight = 1463; // µs，2026-11-30 实测右取镖。
+constexpr double kCrankPulseSeat = 1575; // µs，2026-11-30 实测装填放镖（滑块 -0.15760 m，摆臂 +2.5°）。
+constexpr double kCrankServoDirection = -1;
 constexpr double kCrankServoOffset = (kCrankPulseRetracted - kServoPulseMin) /
     (kServoPulseMax - kServoPulseMin) * kServoRange; // rad，收起时的舵机角。
-// 推杆脉宽 µs 换成机构角 rad，收起为 0。
+// 推杆脉宽 µs 换成机构角 rad，收起为 0，下探为正。
 constexpr double CrankAngleFromPulse(double pulse) {
-    return (pulse - kCrankPulseRetracted) / (kServoPulseMax - kServoPulseMin) * kServoRange;
+    return kCrankServoDirection * (pulse - kCrankPulseRetracted) / (kServoPulseMax - kServoPulseMin) * kServoRange;
 }
-constexpr double kCrankSeat = CrankAngleFromPulse(2150); // 2026-11-14 独立装填实测需 2150 µs 才够，释放落座和收杆待验。
+constexpr double kCrankSeat = CrankAngleFromPulse(kCrankPulseSeat);
 constexpr double kCrankFetchLeft = CrankAngleFromPulse(kCrankPulseFetchLeft);
 constexpr double kCrankFetchRight = CrankAngleFromPulse(kCrankPulseFetchRight);
-// 手动推杆的范围和速度和原始脉宽模式一样：最深到 kCrankRawPulseMax，满杆每秒 kCrankPulseRate。
-constexpr double kCrankManualMax = CrankAngleFromPulse(kCrankRawPulseMax);
+constexpr double kCrankManualLimitPulse = kCrankServoDirection > 0 ? kCrankRawPulseMax : kCrankRawPulseMin;
+constexpr double kCrankCalPulseMin = kCrankPulseRetracted < kCrankManualLimitPulse ? kCrankPulseRetracted : kCrankManualLimitPulse;
+constexpr double kCrankCalPulseMax = kCrankPulseRetracted > kCrankManualLimitPulse ? kCrankPulseRetracted : kCrankManualLimitPulse;
+// 手动推杆的范围和速度和原始脉宽模式一样：最深到 kCrankManualLimitPulse，满杆每秒 kCrankPulseRate。
+constexpr double kCrankManualMax = CrankAngleFromPulse(kCrankManualLimitPulse);
 constexpr double kCrankManualSpeed = kCrankPulseRate / (kServoPulseMax - kServoPulseMin) * kServoRange; // rad/s
 // DBUS 分帧：一帧 18 字节，100000 波特按 9 位加起止位传输约 2 ms；DR16 每 14 ms
 // 发一帧，帧间空闲约 12 ms。DMA 半满/全满中断会把一帧切成两段，两段之间不超过

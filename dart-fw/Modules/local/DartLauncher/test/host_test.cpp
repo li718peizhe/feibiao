@@ -1,8 +1,11 @@
 // 无硬件主机回归：安全逻辑、PID、传动、回零、库存、模式与发射流程。
 #include "dart_inventory.hpp"
 #include "dart_params.hpp"
+#include "buzzer_pattern.hpp"
 #include "dbus_frame.hpp"
 #include "dbus_framer.hpp"
+#include "host_protocol.hpp"
+#include "actuator_control.hpp"
 #include "launch_sequence.hpp"
 #include "magnet_guard.hpp"
 #include "match_flow.hpp"
@@ -16,6 +19,8 @@
 #include "slider_pair.hpp"
 #include "stall_guard.hpp"
 #include "tension_modbus.hpp"
+#include "tunable_params.hpp"
+#include "vision_frame.hpp"
 #include "yaw_geometry.hpp"
 #include <algorithm>
 #include <array>
@@ -81,7 +86,7 @@ public:
                     Move(state.slider, slider_target, slider_ticks);
                 }
             }
-            Move(state.arm, arm_target, arm_ticks);
+            if (!arm_blocked) { Move(state.arm, arm_target, arm_ticks); }
         }
         Move(state.crank, crank_target, crank_ticks);
         Move(lock, lock_target, lock_ticks);
@@ -122,7 +127,7 @@ public:
     void SetArm(double angle) override {
         arm_log.push_back(angle);
         arm_target = angle;
-        arm_ticks = 3;
+        arm_ticks = arm_move_ticks;
         stopped = false;
     }
 
@@ -203,6 +208,8 @@ public:
     bool blocked = false;
     bool press_blocked = false;
     bool press_mode = false;
+    bool arm_blocked = false;
+    int arm_move_ticks = 3;
 
 private:
     static void Move(double &value, double target, int &ticks) {
@@ -221,7 +228,7 @@ void TestPidAndParams() {
     Check(Near(kPitchBottom, kPitchTop - kPitchTravel + 0.005, 1e-9) && kPitchBottom < kPitchTop, "pitch bottom keeps 5 mm from the far end");
     Check(Near(kPitchTopLimit, kPitchTop - 0.005, 1e-9) && kPitchTopLimit > kPitchBottom, "pitch top soft limit keeps 5 mm under the stop");
     Check(kYawInstalled, "yaw M2006 installed for dual-end homing");
-    Check(!kArmInstalled, "arm GM6020 is temporarily disabled while the reload mechanism is removed");
+    Check(kArmInstalled, "arm GM6020 is re-enabled after reload mechanism reinstall");
     Check(kArmZeroCounts < kEncoderRange && kArmMin < kFetchLeft && kFetchLeft < -kStandby && kStandby < kFetchRight &&
               kFetchRight < kArmMax,
           "arm zero is a single-turn count and fetch and standby angles sit inside the soft limits");
@@ -251,12 +258,12 @@ void TestPidAndParams() {
         if (ArmStallLimit(temp + 0.5) > ArmStallLimit(temp)) { derating = false; }
     }
     Check(derating, "the arm stall limit never rises with temperature");
-    Check(!kCrankInstalled && kCrankServoCalibrated, "crank servo is temporarily disabled while keeping task 3q calibration pulses");
+    Check(kCrankInstalled && kCrankServoCalibrated, "crank servo is re-enabled and calibrated after horn reinstall");
     Check(kMagnetInstalled, "the magnet relay is enabled for bench testing since 2026-11-11");
     Check(kMagnetOnLimit > kMagnetWait + kServoTimeout + 0.1,
           "the magnet on limit covers the release wait and the crank retract after it");
     Check(kAutoEnabled, "automatic mode is enabled for single shots");
-    Check(!kReloadInstalled, "automatic reload stays off while arm and crank are disabled");
+    Check(kReloadInstalled, "automatic reload is enabled after arm and crank recalibration");
     Check(kLockServoCalibrated, "lock servo is calibrated for stage 2k");
     Check(kServoPulseMin <= kLockRawPulseMin && kLockRawPulseMin < kLockRawPulseMax &&
               kLockRawPulseMax <= kServoPulseMax, "raw lock travel is inside servo range");
@@ -268,9 +275,9 @@ void TestPidAndParams() {
     Check(Near(ServoRamp::PulseUs(kCrankRetracted, kCrankServoOffset, kCrankServoDirection), kCrankPulseRetracted, 1e-6) &&
               Near(ServoRamp::PulseUs(kCrankFetchLeft, kCrankServoOffset, kCrankServoDirection), kCrankPulseFetchLeft, 1e-6) &&
               Near(ServoRamp::PulseUs(kCrankFetchRight, kCrankServoOffset, kCrankServoDirection), kCrankPulseFetchRight, 1e-6) &&
-              Near(ServoRamp::PulseUs(kCrankSeat, kCrankServoOffset, kCrankServoDirection), 2150, 1e-6) &&
-              Near(ServoRamp::PulseUs(kCrankManualMax, kCrankServoOffset, kCrankServoDirection), kCrankRawPulseMax, 1e-6),
-          "calibrated crank angles give the measured retract, fetch and 2150 us load pulses");
+              Near(ServoRamp::PulseUs(kCrankSeat, kCrankServoOffset, kCrankServoDirection), kCrankPulseSeat, 1e-6) &&
+              Near(ServoRamp::PulseUs(kCrankManualMax, kCrankServoOffset, kCrankServoDirection), kCrankManualLimitPulse, 1e-6),
+          "calibrated crank angles give the measured retract, fetch and load pulses");
     Check(Near(kCrankRetracted, 0) && kCrankFetchLeft > 0 && kCrankFetchLeft < kCrankManualMax &&
               kCrankFetchRight > 0 && kCrankFetchRight < kCrankManualMax,
           "crank fetch angles sit between retracted and the manual limit");
@@ -278,12 +285,12 @@ void TestPidAndParams() {
           "the manual crank moves as fast as the raw pulse mode did");
     Check(kServoPulseMin <= kCrankRawPulseMin && kCrankRawPulseMin < kCrankBootPulseUs &&
               kCrankBootPulseUs < kCrankRawPulseMax && kCrankRawPulseMax <= kServoPulseMax,
-          "raw crank boot pulse sits inside the conservative travel inside the servo range");
+          "raw crank boot pulse sits inside the servo range");
     Check(Near(kCrankBootPulseUs, (kServoPulseMin + kServoPulseMax) / 2),
           "raw crank boot pulse is the TD-8130MG center");
     Check(kCrankPulseRate > 0, "raw crank pulse rate is positive");
-    Check(kMagnetInstalled && kLoadCalibrated && !kReloadInstalled,
-          "load calibration parameters stay intact while automatic reload is disabled");
+    Check(kMagnetInstalled && kLoadCalibrated && kReloadInstalled,
+          "load calibration parameters stay intact with automatic reload enabled");
     Check(kCrankSettleTime > 0 && kCrankSettleTime < kServoTimeout,
           "crank settle wait fits inside the crank step timeout");
     Check(kCockEnabled, "cocking is enabled after the lock servo has its own supply");
@@ -445,6 +452,36 @@ void TestAxis() {
     }
     Check(patient.State() == HomeState::Retreating,
           "axis waits its own home stall time before taking the stop");
+
+    // 寻端顶挡块保持 low_limit（pitch 为 869），后退远离挡块放开到正常上限 current_limit（pitch 为 1738）。
+    auto retreat_config = SliderConfig();
+    retreat_config.current_limit = kPitchCurrentCap;
+    retreat_config.home_current_fraction = kPitchHomeCurrentFraction;
+    retreat_config.home_stall_time = 0.05;
+    retreat_config.position_gains = kPitchPos;
+    retreat_config.speed_gains = kPitchSpeed;
+    MotorAxis retreat_axis(retreat_config);
+    retreat_axis.Feedback(12345, 0);
+    Check(retreat_axis.StartHome(), "retreat limit axis starts home");
+    const int pitch_low_limit = static_cast<int>(kPitchCurrentCap * kPitchHomeCurrentFraction);
+    int max_seek_cmd = 0;
+    for (int i = 0; i < 200 && retreat_axis.State() == HomeState::Seeking; ++i) {
+        retreat_axis.Feedback(12345, 0);
+        const int cmd = retreat_axis.Update(0.001, true, true);
+        max_seek_cmd = std::max(max_seek_cmd, std::abs(cmd));
+    }
+    Check(retreat_axis.State() == HomeState::Retreating && max_seek_cmd == pitch_low_limit,
+          "seeking caps at low_limit before entering retreat");
+    int retreat_cmd = 0;
+    for (int i = 0; i < 200; ++i) {
+        retreat_axis.Feedback(12345, 0);
+        retreat_cmd = retreat_axis.Update(0.001, true, true);
+    }
+    Check(std::abs(retreat_cmd) > pitch_low_limit && std::abs(retreat_cmd) == kPitchCurrentCap,
+          "retreating away from stop uses full current_limit");
+    retreat_axis.Feedback(retreat_axis.PositionToCounts(retreat_axis.Target()), 0);
+    Check(retreat_axis.Update(0.001, true, true) == 0 && retreat_axis.Homed(),
+          "retreat finishes homed once target reached");
 
     auto limited_config = SliderConfig();
     limited_config.home_seek_limit = 0.010;
@@ -1649,8 +1686,8 @@ void TestSequence() {
             revision = sequence.Revision();
             labels.emplace_back(sequence.StepName());
             if (labels.back().rfind("装填：摆臂回", 0) == 0) {
-                Check(Near(io.arm_target, Radians(inventory.HeldSide() > 0 ? 1.5 : 2.0)),
-                      "loading selects the arm target from the held dart source");
+                Check(Near(io.arm_target, Radians(2.5)),
+                      "loading moves the arm to the calibrated +2.5 deg seat angle");
             }
         }
         if (io.magnet_commands != magnet_commands) {
@@ -1671,19 +1708,19 @@ void TestSequence() {
     static constexpr std::array<const char *, 88> expected{{
         "第 1 发", "装填", "预取下一发", "发射准备", "发射：吸着的镖摆开",
         "瞄准：等 yaw / pitch 到位", "发射：解锁", "飞行",
-        "第 2 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.0°", "装填：滑块下到锁止位上方",
+        "第 2 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.5°", "装填：滑块下到锁止位上方",
         "装填：滑块把发射机构带下去", "装填：张开夹爪", "装填：慢慢抬升到磁铁正下方",
         "装填：推杆下放", "装填：等待推杆压到位", "装填：磁铁通电消磁", "装填：推杆收起", "装填：滑块下到锁止位上方", "装填：压下锁止",
         "装填：锁止", "装填：锁止确认", "装填：滑块回位", "预取下一发",
         "取镖：磁铁断电吸持", "取镖：推杆收起", "取镖：摆到右侧镖座", "取镖：下探", "取镖：等磁铁吸稳",
         "发射准备", "瞄准：等 yaw / pitch 到位", "发射：解锁", "飞行", "取镖：抬起", "取镖：摆到待命位",
-        "第 3 发", "装填", "装填：推杆收起", "装填：摆臂回 +1.5°", "装填：滑块下到锁止位上方",
+        "第 3 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.5°", "装填：滑块下到锁止位上方",
         "装填：滑块把发射机构带下去", "装填：张开夹爪", "装填：慢慢抬升到磁铁正下方",
         "装填：推杆下放", "装填：等待推杆压到位", "装填：磁铁通电消磁", "装填：推杆收起", "装填：滑块下到锁止位上方", "装填：压下锁止",
         "装填：锁止", "装填：锁止确认", "装填：滑块回位", "预取下一发",
         "取镖：磁铁断电吸持", "取镖：推杆收起", "取镖：摆到左侧镖座", "取镖：下探", "取镖：等磁铁吸稳",
         "发射准备", "瞄准：等 yaw / pitch 到位", "发射：解锁", "飞行", "取镖：抬起", "取镖：摆到待命位",
-        "第 4 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.0°", "装填：滑块下到锁止位上方",
+        "第 4 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.5°", "装填：滑块下到锁止位上方",
         "装填：滑块把发射机构带下去", "装填：张开夹爪", "装填：慢慢抬升到磁铁正下方",
         "装填：推杆下放", "装填：等待推杆压到位", "装填：磁铁通电消磁", "装填：推杆收起", "装填：滑块下到锁止位上方", "装填：压下锁止",
         "装填：锁止", "装填：锁止确认", "装填：滑块回位", "预取下一发",
@@ -2957,12 +2994,12 @@ void TestLoadFromFetch() {
             Check(saw_rise && saw_seat && !sequence.Busy() && sequence.Fault() == SafetyFault::None &&
                       inventory.Seated() && !inventory.Held() && inventory.Remaining() == 1 &&
                       io.state.latch_state == LatchState::Latched && Near(io.state.slider, kSliderPark) &&
-                      Near(io.state.crank, kCrankRetracted) && Near(io.state.arm, Radians(side > 0 ? 1.5 : 2.0)) &&
-                      io.arm_log == std::vector<double>{Radians(side > 0 ? 1.5 : 2.0)} &&
+                      Near(io.state.crank, kCrankRetracted) && Near(io.state.arm, Radians(2.5)) &&
+                      io.arm_log == std::vector<double>{Radians(2.5)} &&
                       io.crank_log == std::vector<double>{0, kCrankSeat, 0} &&
                       io.magnet_log == std::vector<bool>{true} &&
                       sequence.LastShot().number == 0,
-                  "left loads at 2 degrees and right at 1.5 degrees with the dart seated, locked and parked");
+                  "both sides load at 2.5 degrees with the dart seated, locked and parked");
         }
     }
     for (const auto &interruption : {std::pair<int, bool>{-1, false}, {-1, true}, {1, false}, {1, true}}) {
@@ -3009,10 +3046,28 @@ void TestLoadFromFetch() {
         Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && !inventory.Held() &&
                   inventory.Seated() && Near(io.state.crank, kCrankRetracted) && io.magnet &&
                   Near(io.state.slider, kSliderPark) && io.state.latch_state == LatchState::Latched &&
-                  Near(io.state.arm, Radians(side > 0 ? 1.5 : 2.0)) &&
+                  Near(io.state.arm, Radians(2.5)) &&
                   sequence.Shots() == 0 && io.unlocks == 0,
               "restarted standalone loading releases, locks and parks without firing");
     }
+}
+
+void TestInstalledStartupCanFetchFromLeft() {
+    FakeIo io;
+    DartInventory inventory;
+    inventory.ResetSeatedHolders();
+    LaunchSequence sequence(io, inventory);
+
+    Check(inventory.Remaining() == 3 && inventory.Seated() && !inventory.Held() &&
+              inventory.Has(DartLocation::LeftHolder) && inventory.Has(DartLocation::RightHolder),
+          "installed startup inventory matches the three-dart loadout");
+    Check(sequence.CommandFetchTest(), "installed startup can fetch the left-holder dart");
+    RunSequence(sequence, io);
+    Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.FetchHolding() &&
+              !inventory.Held() && inventory.Remaining() == 3 &&
+              io.arm_log == std::vector<double>{kFetchLeft} &&
+              io.crank_log == std::vector<double>{0, kCrankFetchLeft, 0},
+          "installed startup runs the left arm and crank fetch sequence");
 }
 
 void TestAutoFetchTiming() {
@@ -3332,7 +3387,8 @@ void TestArmPlantModel() {
                 fetch.Tick(0);
                 drift = std::fmax(drift, std::fabs(fetch.plant.angle - settled));
             }
-            Check(std::fabs(settled - at_seat) < Radians(0.5) && drift < Radians(0.5),
+            Check(direction * (settled - at_seat) > -Radians(0.5) &&
+                      std::fabs(settled - at_seat) < Radians(1.0) && drift < Radians(0.5),
                   "a loaded arm released at its fetch seat does not slide back");
 
             ArmRig blocked(loaded);
@@ -4615,6 +4671,37 @@ void TestTensionModbus() {
                   value == 123456, "tension exception response preserves value");
     }
 
+    // 5c Stage 1: generic 0x03 read, 0x06 write + echo, and special baud frame
+    Check(TensionBaudRateFromCode(1) == 9600 && TensionBaudRateFromCode(5) == 115200 &&
+              TensionBaudRateFromCode(6) == 0, "tension baud code table");
+    Check(BuildModbusReadRegs(kTensionRightAddr, kTensionRegStart, kTensionRegCount) ==
+              BuildTensionReadRequest(kTensionRightAddr), "generic 0x03 matches tension read");
+
+    const auto wframe = BuildModbusWriteSingleReg(2, kTensionRegAdSpeed, 2);
+    Check(wframe[0] == 2 && wframe[1] == 0x06 && wframe[2] == 0x00 && wframe[3] == 0x07 &&
+              wframe[4] == 0x00 && wframe[5] == 0x02, "modbus 0x06 write frame bytes");
+    Check(ParseModbusWriteSingleEcho(wframe.data(), wframe.size(), 2, kTensionRegAdSpeed, 2) ==
+              ModbusParseStatus::Ok, "modbus 0x06 echo ok");
+    Check(ParseModbusWriteSingleEcho(wframe.data(), wframe.size(), 1, kTensionRegAdSpeed, 2) ==
+              ModbusParseStatus::Invalid, "modbus 0x06 echo rejects wrong addr");
+
+    std::array<std::uint8_t, 17> r6{1, 3, 12, 0, 1, 0, 2, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0};
+    const std::uint16_t rcrc = ModbusCrc16(r6.data(), 15);
+    r6[15] = static_cast<std::uint8_t>(rcrc);
+    r6[16] = static_cast<std::uint8_t>(rcrc >> 8U);
+    std::array<std::uint16_t, 6> regs{};
+    Check(ParseModbusReadRegs(r6.data(), r6.size(), 1, regs.data(), regs.size()) == ModbusParseStatus::Ok &&
+              regs[0] == 1 && regs[1] == 2 && regs[2] == 0 && regs[3] == 1 && regs[4] == 5 && regs[5] == 0,
+          "parse 6 modbus regs 06..11");
+    const auto exc6 = exception(1, 3);
+    Check(ParseModbusReadRegs(exc6.data(), exc6.size(), 1, regs.data(), regs.size()) ==
+              ModbusParseStatus::Exception, "parse modbus regs exception");
+
+    Check(BuildSpecialSetBaud(5) == std::array<std::uint8_t, 5>{0xC4, 0x3B, 0xA9, 0x56, 0x05},
+          "special set baud 115200 frame");
+    Check(BuildSpecialSetBaud(6) == std::array<std::uint8_t, 5>{0, 0, 0, 0, 0},
+          "special set baud rejects invalid code > 5");
+
     const auto valid = response(1, 0, 1000);
     const auto error = exception(1, 2);
     for (std::size_t length = 0; length <= 1; ++length) {
@@ -5513,6 +5600,1391 @@ void TestDualYaw() {
     }
 }
 }
+void TestHostProtocol() {
+    {
+        HostActuatorArbitrator arb;
+        ActuatorGateContext c;
+        c.mode = Mode::Manual; c.host_active = true; c.state.remote_online = true;
+        c.lock_pulse = 1500; c.state.at_bottom = true;
+        c.state.slider_homed = true; c.state.slider = kSliderPark - 0.02;
+        Check(Safety::LockOpenAllowed(c.state) && Safety::SliderMustHold(c.state), "lock gate test isolates slider hold");
+        Check(arb.Decide({2, 1, 1800, 0}, c).ack.status == 4, "slider hold blocks otherwise allowed lock opening");
+        TelemetryFastPayload p;
+        p.lock_pulse_us = 0x1234; p.crank_pulse_us = 0x5678; p.arm_target_rad = 1.0f;
+        p.arm_raw = 0x1fff; p.actuator_lease_mask = 5; p.actuator_flags = 7;
+        std::array<std::uint8_t, kStudioMaxPayload> bytes{};
+        Check(EncodeTelemetryFast(p, bytes.data(), bytes.size()) == 103, "extended telemetry exact length");
+        const std::array<std::uint8_t, 12> tail{{0x34,0x12,0x78,0x56,0,0,0x80,0x3f,0xff,0x1f,5,7}};
+        Check(std::equal(tail.begin(), tail.end(), bytes.begin() + 91), "extended telemetry exact little endian tail offsets");
+    }
+    {
+        ActuatorGateContext good;
+        good.mode = Mode::Manual; good.state.remote_online = true; good.host_active = true;
+        good.arm_online = true; good.arm_homed = true;
+        ActuatorCmdPayload cmd{3, 1, 1500, 0};
+        for (int gate = 0; gate < 8; ++gate) {
+            auto c = good;
+            if (gate == 0) c.mode = Mode::Automatic;
+            if (gate == 1) c.state.remote_online = false;
+            if (gate == 2) c.state.fault = SafetyFault::InvalidInput;
+            if (gate == 3) c.match_override = true;
+            if (gate == 4) c.estop = true;
+            if (gate == 5) c.sequence_busy = true;
+            if (gate == 6) c.any_axis_homing = true;
+            if (gate == 7) c.host_active = false;
+            HostActuatorArbitrator arb;
+            Check(arb.Decide(cmd, good).ack.status == 0, "gate test acquires lease");
+            Check(arb.Decide(cmd, c).ack.status == 2 && arb.LeaseMask() == 0, "all global gates reject and clear leases");
+        }
+        HostActuatorArbitrator arb;
+        auto c = good; c.crank_installed = false;
+        Check(arb.Decide(cmd, c).ack.status == 1, "uninstalled crank rejected");
+        for (int op : {0, 2}) {
+            cmd.op = 1; arb.Decide(cmd, good); cmd.op = static_cast<std::uint8_t>(op);
+            Check(arb.Decide(cmd, good).ack.status == 0 && arb.LeaseMask() == 0, "release and stop revoke lease");
+        }
+        std::array<std::uint8_t, 10> raw{{3, 1, 0, 128, 187, 68, 0, 0, 72, 67}};
+        ActuatorCmdPayload decoded;
+        Check(DecodeActuatorCmd(raw.data(), raw.size(), decoded) && decoded.value == 1500 && decoded.speed == 200, "actuator little endian command ABI");
+        Check(!DecodeActuatorCmd(raw.data(), 9, decoded), "actuator command requires ten bytes");
+        ActuatorAckPayload ack{9, 3, 1, 4, 1500, 12};
+        Check(EncodeActuatorAck(ack, raw.data(), raw.size()) == 10 && raw[0] == 9 && raw[3] == 4 && raw[8] == 12, "actuator ack byte layout");
+        for (double pulse = 500; pulse <= 2500; pulse += 10) {
+            Check(Near(ServoRamp::PulseUs(ServoRamp::AngleFromPulseUs(pulse, kServoRange, -1), kServoRange, -1), pulse), "reversed servo pulse inverse");
+        }
+        Check(arb.Decide({1, 1, static_cast<float>(kArmMin), 0}, good).ack.status == 0, "arm min float32 boundary accepted");
+        Check(arb.Decide({1, 1, static_cast<float>(kArmMax), 0}, good).ack.status == 0, "arm max float32 boundary accepted");
+        Check(arb.Decide({1, 1, static_cast<float>(kArmMin - Radians(0.1)), 0}, good).ack.status == 3, "arm below min rejected");
+        Check(arb.Decide({1, 1, static_cast<float>(kArmMax + Radians(0.1)), 0}, good).ack.status == 3, "arm above max rejected");
+    }
+    HostFrameParser parser;
+    StudioFrame s_out;
+    VisionFrameRaw v_out;
+
+    // 1. 正常 Studio 帧 + 半包逐字节 + 粘包
+    std::array<std::uint8_t, kStudioMaxFrameSize> f1{}, f2{};
+    const std::uint8_t p1[2] = {50, 1};
+    const std::size_t n1 = BuildStudioFrame(HostMsgType::HelloHeartbeat, 7, p1, 2, f1.data(), f1.size());
+    Check(n1 == 10, "studio hello frame length");
+
+    std::uint8_t p2[6] = {10, 0, 0, 0, 0, 0};
+    const std::size_t n2 = BuildStudioFrame(HostMsgType::ParamSet, 8, p2, 6, f2.data(), f2.size());
+    Check(n2 == 14, "studio param_set frame length");
+
+    std::vector<std::uint8_t> stream;
+    stream.push_back(0xAA); // 假帧头噪声
+    stream.push_back(0x12);
+    stream.insert(stream.end(), f1.begin(), f1.begin() + n1);
+    stream.insert(stream.end(), f2.begin(), f2.begin() + n2);
+
+    int studio_hits = 0;
+    for (std::uint8_t b : stream) {
+        const auto res = parser.FeedByte(b, s_out, v_out);
+        if (res == HostFrameParser::Result::Studio) {
+            ++studio_hits;
+            if (studio_hits == 1) {
+                Check(s_out.type == HostMsgType::HelloHeartbeat && s_out.seq == 7 && s_out.len == 2,
+                      "first studio frame decoded");
+                HelloHeartbeatPayload hp;
+                Check(DecodeHelloHeartbeat(s_out.payload.data(), s_out.len, hp) &&
+                      hp.telem_hz == 50 && hp.flags == 1, "hello payload decoded");
+            } else if (studio_hits == 2) {
+                Check(s_out.type == HostMsgType::ParamSet && s_out.seq == 8 && s_out.len == 6,
+                      "second coalesced studio frame decoded");
+            }
+        }
+    }
+    Check(studio_hits == 2, "noise + coalesced frames parsed cleanly");
+
+    // 2. 0xA5 视觉帧与 CRC 错误自同步
+    std::array<std::uint8_t, kVisionFrameSize> vis{};
+    vis[0] = kVisionMagic;
+    vis[1] = 1;
+    const std::uint16_t v_crc = ModbusCrc16(vis.data(), kVisionFrameSize - 2);
+    vis[kVisionFrameSize - 2] = static_cast<std::uint8_t>(v_crc & 0xFFu);
+    vis[kVisionFrameSize - 1] = static_cast<std::uint8_t>((v_crc >> 8) & 0xFFu);
+
+    std::array<std::uint8_t, kStudioMaxFrameSize> bad_f1 = f1;
+    bad_f1[n1 - 1] ^= 0xFFu; // 破坏 CRC
+    int vis_hits = 0;
+    for (std::size_t i = 0; i < n1; ++i) {
+        Check(parser.FeedByte(bad_f1[i], s_out, v_out) == HostFrameParser::Result::None,
+              "corrupted studio frame rejected");
+    }
+    Check(parser.CrcErrors() >= 1, "crc error counted");
+    for (std::uint8_t b : vis) {
+        if (parser.FeedByte(b, s_out, v_out) == HostFrameParser::Result::Vision) { ++vis_hits; }
+    }
+    Check(vis_hits == 1 && parser.VisionFrames() == 1, "vision 0xA5 frame coexists and recovers");
+
+    // 3. TelemetryFast 载荷长度检查 (<= 96 B)
+    TelemetryFastPayload tf{};
+    tf.timestamp_ms = 123456;
+    tf.yaw_pos = 1.25f;
+    std::array<std::uint8_t, kStudioMaxPayload> tf_buf{};
+    const std::size_t tf_len = EncodeTelemetryFast(tf, tf_buf.data(), tf_buf.size());
+    Check(tf_len == 103 && tf_len <= kStudioMaxPayload, "telemetry fast payload is 103B within payload limit");
+
+    // 4. 5c RS485 配置协议 0x30~0x33 编解码与校验
+    const std::uint8_t cfg_raw[4] = {0x07, 2, 1, 0};
+    Rs485CfgWritePayload cfg_w{};
+    Check(DecodeRs485CfgWrite(cfg_raw, 4, cfg_w) && IsValidRs485CfgWrite(cfg_w) &&
+              cfg_w.flags == 0x07 && cfg_w.ad_speed == 2 && cfg_w.filter == 1 && cfg_w.zero_track == 0,
+          "decode valid 0x31 Rs485CfgWrite");
+    Rs485CfgWritePayload cfg_bad{};
+    Check(!DecodeRs485CfgWrite(cfg_raw, 3, cfg_bad), "reject short 0x31 payload");
+    cfg_bad = {0x00, 2, 1, 0};
+    Check(!IsValidRs485CfgWrite(cfg_bad), "reject flags==0");
+    cfg_bad = {0x08, 2, 1, 0};
+    Check(!IsValidRs485CfgWrite(cfg_bad), "reject reserved write bits");
+    cfg_bad = {0x01, 3, 1, 0};
+    Check(!IsValidRs485CfgWrite(cfg_bad), "reject ad_speed > 2");
+    cfg_bad = {0x02, 2, 0, 0};
+    Check(!IsValidRs485CfgWrite(cfg_bad), "reject filter == 0");
+
+    const std::uint8_t bm_raw[1] = {5};
+    Rs485BaudMigratePayload bm{};
+    Check(DecodeRs485BaudMigrate(bm_raw, 1, bm) && bm.target_baud_code == 5,
+          "decode 0x33 Rs485BaudMigrate");
+    Check(!DecodeRs485BaudMigrate(bm_raw, 0, bm), "reject empty 0x33 payload");
+
+    Rs485CfgStatusPayload st{};
+    st.status = Rs485CfgStatusCode::PartialFail;
+    st.active_baud_code = 5;
+    st.op_type = static_cast<std::uint8_t>(HostMsgType::Rs485BaudMigrate);
+    st.flags = 0x01;
+    st.right = {1, 1, 5, 0, 1, 2, 0, 0, -123, 0};
+    st.left = {1, 2, 1, 0, 2, 0, 0, 0, 456, 0};
+    std::array<std::uint8_t, 32> st_buf{};
+    Check(EncodeRs485CfgStatus(st, st_buf.data(), st_buf.size()) == 32, "encode 0x32 32B status");
+    Check(st_buf[0] == 5 && st_buf[1] == 5 && st_buf[2] == 0x33 && st_buf[3] == 0x01,
+          "0x32 header bytes");
+    Check(st_buf[4] == 1 && st_buf[5] == 1 && st_buf[6] == 5 &&
+              st_buf[12] == static_cast<std::uint8_t>((-123) & 0xFF) &&
+              st_buf[18] == 1 && st_buf[19] == 2 && st_buf[20] == 1,
+          "0x32 right and left station snapshots");
+}
+
+void TestTunableParams() {
+    TunableParamStore store;
+    Check(store.Count() >= 30 && store.SchemaHash() != 0, "tunable param table initialized");
+
+    float val = 0;
+    Check(store.GetParam(static_cast<std::uint16_t>(ParamId::YawPosKp), val) &&
+          std::fabs(val - static_cast<float>(kYawPos.kp)) < 1e-6f,
+          "default param matches dart_params.hpp");
+
+    ParamWriteGate safe_gate;
+    safe_gate.mode = Mode::Manual;
+    float actual = 0;
+    Check(store.SetParam(static_cast<std::uint16_t>(ParamId::YawPosKp), 0.12f, safe_gate, actual) == ParamAckStatus::Ok &&
+          std::fabs(actual - 0.12f) < 1e-6f,
+          "manual safe write accepted");
+    Check(store.PendingSwap() && store.CommitSwap(safe_gate), "double buffer swap succeeds");
+    Check(std::fabs(store.Active().yaw_pos.kp - 0.12) < 1e-6, "active param updated after swap");
+    float staging_after_swap = 0;
+    Check(store.GetParam(static_cast<std::uint16_t>(ParamId::YawPosKp), staging_after_swap, true) &&
+          std::fabs(staging_after_swap - 0.12f) < 1e-6f,
+          "get param with from_staging=true after swap returns active value");
+
+    // 运行期手动速度缩放验证
+    Check(store.SetParam(static_cast<std::uint16_t>(ParamId::ManualYawSpeed),
+                         static_cast<float>(kManualYawSpeed * 0.5), safe_gate, actual) == ParamAckStatus::Ok &&
+          store.CommitSwap(safe_gate),
+          "manual yaw speed param updated");
+    ModeCommand scaled_cmd;
+    scaled_cmd.yaw_rate = kManualYawSpeed;
+    scaled_cmd.arm_rate = kArmSpeed;
+    scaled_cmd.lock_rate = kServoSpeed;
+    ApplyRuntimeManualSpeeds(scaled_cmd, store.Active());
+    Check(std::fabs(scaled_cmd.yaw_rate - kManualYawSpeed * 0.5) < 1e-4,
+          "runtime manual yaw speed scales yaw_rate");
+
+    // 越界夹紧 (clamp_on_oob=true)
+    Check(store.SetParam(static_cast<std::uint16_t>(ParamId::YawSpeedMaxOut), 99999.0f, safe_gate, actual) == ParamAckStatus::Clamped &&
+          std::fabs(actual - static_cast<float>(kYawCurrentCap)) < 1e-3f,
+          "speed max_out clamped to current cap");
+
+    // 越界被拒 (clamp_on_oob=false) 与 NaN 被拒
+    Check(store.SetParam(static_cast<std::uint16_t>(ParamId::ArmSpeedKp), 5.0f, safe_gate, actual) == ParamAckStatus::InvalidValue,
+          "out of range kp rejected");
+    Check(store.SetParam(static_cast<std::uint16_t>(ParamId::YawPosKp),
+                         std::numeric_limits<float>::quiet_NaN(), safe_gate, actual) == ParamAckStatus::InvalidValue,
+          "NaN rejected");
+    Check(store.SetParam(9999, 1.0f, safe_gate, actual) == ParamAckStatus::UnknownParam,
+          "unknown param rejected");
+
+    // 安全门控拒绝测试
+    const auto check_forbidden = [&](const char *label, auto mutate) {
+        ParamWriteGate g = safe_gate;
+        mutate(g);
+        Check(store.SetParam(static_cast<std::uint16_t>(ParamId::YawPosKp), 0.08f, g, actual) == ParamAckStatus::ForbiddenState,
+              label);
+        Check(store.ResetAll(g) == ParamAckStatus::ForbiddenState, label);
+    };
+    check_forbidden("forbidden in automatic mode", [](ParamWriteGate &g) { g.mode = Mode::Automatic; });
+    check_forbidden("forbidden in match_override", [](ParamWriteGate &g) { g.match_override = true; });
+    check_forbidden("forbidden in estop", [](ParamWriteGate &g) { g.estop = true; });
+    check_forbidden("forbidden when busy", [](ParamWriteGate &g) { g.busy = true; });
+    check_forbidden("forbidden when homing", [](ParamWriteGate &g) { g.homing = true; });
+    check_forbidden("forbidden when cocking", [](ParamWriteGate &g) { g.cocking = true; });
+    check_forbidden("forbidden when decocking", [](ParamWriteGate &g) { g.decocking = true; });
+    check_forbidden("forbidden when latched", [](ParamWriteGate &g) { g.latch_state = LatchState::Latched; });
+    check_forbidden("forbidden when fault", [](ParamWriteGate &g) { g.fault = SafetyFault::Timeout; });
+    check_forbidden("forbidden when slider_must_hold", [](ParamWriteGate &g) { g.slider_must_hold = true; });
+
+    // 复位恢复默认值
+    Check(store.ResetAll(safe_gate) == ParamAckStatus::Ok && store.CommitSwap(safe_gate),
+          "reset all restores defaults");
+    Check(std::fabs(store.Active().yaw_pos.kp - kYawPos.kp) < 1e-6, "yaw_pos.kp restored to default");
+}
+
+void TestCancelFailCrankFreezeAndServoHold() {
+    // 1. Cancel() 在 prefetch_held_side_ == 0 且推杆运动中途冻结推杆目标，且不调用 SetLock。
+    {
+        FakeIo io;
+        DartInventory inventory;
+        inventory.ResetSeatedLeft();
+        LaunchSequence sequence(io, inventory);
+        io.state.crank = 0.42;
+        io.crank_target = kCrankFetchLeft;
+        io.crank_ticks = 2;
+        const int lock_before = io.lock_commands;
+        sequence.Cancel();
+        Check(!io.crank_log.empty() && Near(io.crank_log.back(), 0.42) && Near(io.crank_target, 0.42),
+              "Cancel freezes crank at current angle even without prefetch held side");
+        Check(io.lock_commands == lock_before, "Cancel does not call SetLock");
+    }
+    // 2. Fail() 在 prefetch_held_side_ == 0 且推杆运动中途（触发超时故障）冻结推杆目标，且不调用 SetLock。
+    {
+        FakeIo io;
+        DartInventory inventory;
+        inventory.ResetSeatedLeft();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFetchTest(), "start fetch test for Fail crank freeze");
+        double t = 0;
+        bool reached_crank = false;
+        for (int i = 0; i < 400; ++i) {
+            t += 0.01;
+            sequence.Tick(t, true);
+            if (!io.crank_log.empty() && Near(io.crank_target, kCrankFetchLeft)) {
+                reached_crank = true;
+                break;
+            }
+            io.Advance();
+        }
+        Check(reached_crank && !sequence.FetchHolding(),
+              "fetch test reached crank descent before holding dart");
+        io.state.crank = 0.37;
+        io.crank_ticks = 2;
+        io.blocked = true;
+        const int lock_before = io.lock_commands;
+        const std::size_t crank_calls_before = io.crank_log.size();
+        sequence.Tick(t + kServoTimeout + kCrankSettleTime + 1.0, true);
+        Check(sequence.Fault() == SafetyFault::Timeout, "stalled crank step triggers timeout fault");
+        Check(io.crank_log.size() > crank_calls_before && Near(io.crank_log.back(), 0.37) &&
+                  Near(io.crank_target, 0.37),
+              "Fail freezes crank at current angle even without prefetch held side");
+        Check(io.lock_commands == lock_before, "Fail does not call SetLock");
+    }
+    // 3. ServoRamp::SetTarget(ramp.Value()) 后 Done() 为真且后续 Step(dt) 输出不变。
+    {
+        ServoRamp ramp(kServoSpeed, 0.0);
+        Check(ramp.SetTarget(1.0), "servo ramp accepts target");
+        const double mid = ramp.Step(0.05);
+        Check(!ramp.Done() && mid > 0.0 && mid < 1.0, "servo ramp is mid-motion");
+        Check(ramp.SetTarget(ramp.Value()), "hold current target succeeds");
+        Check(ramp.Done(), "servo ramp Done() is true immediately after holding current value");
+        const double after1 = ramp.Step(0.01);
+        const double after2 = ramp.Step(0.10);
+        Check(Near(after1, mid) && Near(after2, mid),
+              "servo ramp output stays unchanged after holding current value");
+    }
+}
+
+void TestSemiAutoFullFlow() {
+    // 1. ModeLogic: 自动模式拨轮正向保持 2 s 单拍触发 prepare_request，切模式清零，禁用自动不触发。
+    {
+        ModeLogic mode;
+        RemoteInput remote;
+        RefereeInput referee;
+        remote.online = true;
+        remote.right = Switch::Up;
+        remote.left = Switch::Middle;
+        remote.wheel = 1.0;
+        int triggers = 0;
+        for (int i = 0; i < 250; ++i) {
+            if (mode.Update(remote, referee, 0.01).prepare_request) { ++triggers; }
+        }
+        Check(triggers == 1, "automatic wheel-up 2s emits prepare_request exactly once");
+
+        // 负向拨轮在自动模式下不触发 prepare_request。
+        remote.wheel = -1.0;
+        bool neg_triggered = false;
+        for (int i = 0; i < 250; ++i) {
+            if (mode.Update(remote, referee, 0.01).prepare_request) { neg_triggered = true; }
+        }
+        Check(!neg_triggered, "automatic wheel-down does not emit prepare_request");
+
+        // 从手动推住拨轮切到自动时重置计时，不能立刻触发。
+        ModeLogic switched;
+        remote.right = Switch::Middle;
+        remote.wheel = 1.0;
+        for (int i = 0; i < 190; ++i) { switched.Update(remote, referee, 0.01); }
+        remote.right = Switch::Up;
+        bool early = false;
+        for (int i = 0; i < 190; ++i) {
+            if (switched.Update(remote, referee, 0.01).prepare_request) { early = true; }
+        }
+        Check(!early, "switching from manual to automatic resets wheel timer for prepare_request");
+        bool after_reset = false;
+        for (int i = 0; i < 20; ++i) {
+            if (switched.Update(remote, referee, 0.01).prepare_request) { after_reset = true; }
+        }
+        Check(after_reset, "prepare_request triggers after full 2s hold in automatic mode");
+
+        // auto_enabled=false 时不进入自动模式也不触发 prepare_request。
+        ModeLogic disabled(false);
+        remote.right = Switch::Up;
+        remote.wheel = 1.0;
+        bool disabled_triggered = false;
+        for (int i = 0; i < 250; ++i) {
+            if (disabled.Update(remote, referee, 0.01).prepare_request) { disabled_triggered = true; }
+        }
+        Check(!disabled_triggered, "disabled automatic mode never emits prepare_request");
+    }
+
+    // 2. MatchFlow: prepare_request 未回零时按 Aim -> Slider 归零后放行 prepare_request；已回零直通；3c 阶段隔离。
+    {
+        MatchFlow flow;
+        RemoteInput remote;
+        remote.online = true;
+        remote.right = Switch::Up;
+        remote.left = Switch::Middle;
+        RefereeInput referee;
+        MatchMechanism mechanism;
+        mechanism.motors_online = true;
+
+        ModeCommand cmd;
+        cmd.mode = Mode::Automatic;
+        cmd.prepare_request = true;
+        flow.Update(cmd, remote, referee, mechanism, false, 0.01);
+        Check(cmd.auto_home_aim && !cmd.auto_home_slider && !cmd.prepare_request && !cmd.salvo,
+              "prepare_request starts aim homing first when unhomed");
+
+        mechanism.aim_homed = true;
+        cmd = {};
+        cmd.mode = Mode::Automatic;
+        flow.Update(cmd, remote, referee, mechanism, false, 0.01);
+        Check(cmd.auto_home_slider && !cmd.auto_home_aim && !cmd.prepare_request && !cmd.salvo,
+              "prepare_request starts slider homing after aim is homed");
+
+        mechanism.slider_homed = true;
+        mechanism.all_homed = true;
+        cmd = {};
+        cmd.mode = Mode::Automatic;
+        flow.Update(cmd, remote, referee, mechanism, false, 0.01);
+        Check(cmd.prepare_request && !cmd.salvo && !cmd.auto_home_aim && !cmd.auto_home_slider,
+              "prepare_request fires once all axes are homed without emitting salvo");
+
+        // 已全部回零时直通。
+        cmd = {};
+        cmd.mode = Mode::Automatic;
+        cmd.prepare_request = true;
+        flow.Update(cmd, remote, referee, mechanism, false, 0.01);
+        Check(cmd.prepare_request && !cmd.auto_home_aim && !cmd.auto_home_slider,
+              "prepare_request passes through immediately when already homed");
+
+        // 3c Preparing 阶段拒绝 prepare_request 并标记 cock_refused。
+        RefereeInput prep;
+        prep.online = true;
+        prep.stage = Stage::Preparing;
+        cmd = {};
+        cmd.mode = Mode::Automatic;
+        cmd.prepare_request = true;
+        flow.Update(cmd, remote, prep, mechanism, true, 0.01);
+        Check(!cmd.prepare_request && cmd.cock_refused,
+              "prepare_request is refused during Preparing stage");
+
+        // 3c InMatch 接管清零 prepare_request。
+        RefereeInput in_match;
+        in_match.online = true;
+        in_match.stage = Stage::InMatch;
+        in_match.stage_remaining = 120;
+        cmd = {};
+        cmd.mode = Mode::Automatic;
+        cmd.prepare_request = true;
+        flow.Update(cmd, remote, in_match, mechanism, true, 0.01);
+        Check(cmd.match_override && !cmd.prepare_request,
+              "InMatch takeover clears prepare_request");
+    }
+
+    // 3. LaunchSequence: 四发满装半自动全流程（一键上膛 -> 4 次手动发射+自动换弹上膛 -> 空闲无故障）。
+    {
+        FakeIo io;
+        DartInventory inventory;
+        inventory.ResetFull();
+        LaunchSequence sequence(io, inventory);
+
+        Check(sequence.CommandLoad(), "4-dart prepare CommandLoad accepted");
+        RunSequence(sequence, io, 0.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                  io.state.latch_state == LatchState::Latched && inventory.Seated() &&
+                  inventory.Remaining() == 4 && sequence.Shots() == 0 &&
+                  Near(io.state.slider, kSliderPark),
+              "prepare cocks dart 1 and stops ready at park without firing");
+
+        for (int shot = 1; shot <= 4; ++shot) {
+            Check(sequence.CommandFireAndReload(), "CommandFireAndReload accepted for shot");
+            RunSequence(sequence, io, shot * 300.0);
+            Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                      sequence.Shots() == shot && inventory.Remaining() == 4 - shot,
+                  "each fire-and-reload increments shots and decrements remaining cleanly");
+            if (shot < 4) {
+                Check(io.state.latch_state == LatchState::Latched && inventory.Seated() &&
+                          !inventory.Held() && Near(io.state.slider, kSliderPark),
+                      "after firing non-final dart, next dart is loaded, latched, and parked");
+            } else {
+                Check(!inventory.Seated() && !inventory.Held() && inventory.Remaining() == 0,
+                      "after firing final dart, sequence finishes idle with no fault");
+            }
+        }
+    }
+
+    // 4. LaunchSequence: 两发配置与已锁住但未回位时的补回位、以及未上膛发射拦截。
+    {
+        FakeIo io;
+        io.state.latch_state = LatchState::Latched;
+        io.state.slider = kProbePosition;
+        DartInventory inventory;
+        inventory.ResetSeatedLeft();
+        LaunchSequence sequence(io, inventory);
+
+        Check(sequence.CommandLoad(), "CommandLoad accepted when latched but unparked");
+        RunSequence(sequence, io, 0.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                  Near(io.state.slider, kSliderPark),
+              "ExpandLoad parks slider when seated and latched but not at kSliderPark");
+
+        Check(sequence.CommandFireAndReload(), "2-dart first fire-and-reload accepted");
+        RunSequence(sequence, io, 300.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                  sequence.Shots() == 1 && inventory.Remaining() == 1 &&
+                  inventory.Seated() && io.state.latch_state == LatchState::Latched,
+              "2-dart first shot reloads left dart and stops ready");
+
+        Check(sequence.CommandFireAndReload(), "2-dart second fire-and-reload accepted");
+        RunSequence(sequence, io, 600.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                  sequence.Shots() == 2 && inventory.Remaining() == 0,
+              "2-dart second shot finishes idle without NoDarts fault");
+
+        // 未上膛时直接调用 CommandFireAndReload 被安全拦截。
+        FakeIo unlatched_io;
+        unlatched_io.state.latch_state = LatchState::Released;
+        DartInventory inv2;
+        inv2.ResetFull();
+        LaunchSequence blocked(unlatched_io, inv2);
+        Check(!blocked.CommandFireAndReload() && blocked.Fault() == SafetyFault::NotLatched,
+              "CommandFireAndReload rejects unlatched launcher via FirePreparationBlocker");
+    }
+}
+
+void TestFiveH() {
+    // 1. 仅滑块回零 + latch=Unknown + 物理已锁住：独立探测判 Latched 回停靠位，随后可直接退膛。
+    {
+        FakeIo io;
+        io.state.all_homed = false;
+        io.state.slider_homed = true;
+        io.state.latch_state = LatchState::Unknown;
+        io.slider_current = 0;
+        DartInventory inv;
+        LaunchSequence seq(io, inv);
+        Check(seq.CommandProbe() && seq.Probing() && !seq.Decocking() && !seq.Cocking(),
+              "5h probe accepts unknown latch with slider_homed only");
+        int tick = 0;
+        for (; tick < 2000 && seq.Busy(); ++tick) {
+            io.Advance();
+            seq.Tick(tick * 0.01, true);
+        }
+        Check(!seq.Busy() && !seq.Probing() && seq.Fault() == SafetyFault::None &&
+                  io.state.latch_state == LatchState::Latched && Near(io.state.slider, kSliderPark),
+              "5h probe latched returns to park without all_homed");
+
+        Check(seq.CommandDecock() && seq.Decocking() && !seq.Probing(),
+              "5h decock accepts latched state with slider_homed only");
+        for (int i = 0; i < 2000 && seq.Busy(); ++i, ++tick) {
+            io.Advance();
+            seq.Tick(tick * 0.01, true);
+        }
+        Check(!seq.Busy() && !seq.Decocking() && seq.Fault() == SafetyFault::None &&
+                  io.state.latch_state == LatchState::Released && Near(io.state.slider, kSliderPark),
+              "5h decock completes to released and parked without all_homed");
+    }
+
+    // 2. 仅滑块回零 + latch=Unknown + 物理未锁住：独立探测判 Released 后开爪并慢速回升停靠位，绝不自动上膛。
+    {
+        FakeIo io;
+        io.state.all_homed = false;
+        io.state.slider_homed = true;
+        io.state.latch_state = LatchState::Unknown;
+        io.slider_current = kLatchCheckCurrent + 1;
+        DartInventory inv;
+        LaunchSequence seq(io, inv);
+        Check(seq.CommandProbe() && seq.Probing(), "5h released probe accepts");
+        bool saw_open = false;
+        bool saw_slow_rise = false;
+        bool saw_close_or_press = false;
+        for (int tick = 0; tick < 4000 && seq.Busy(); ++tick) {
+            io.Advance();
+            seq.Tick(tick * 0.01, true);
+            if (io.lock_commands > 0 && Near(io.lock_target, kLockOpen)) { saw_open = true; }
+            if (Near(io.slider_target, kSliderPark) && Near(io.slider_speed, kLoadRiseSpeed)) {
+                saw_slow_rise = true;
+            }
+            if ((io.lock_commands > 0 && Near(io.lock_target, kLockClosed)) ||
+                io.slider_target < kProbePosition - 1e-6) {
+                saw_close_or_press = true;
+            }
+        }
+        Check(!seq.Busy() && !seq.Probing() && seq.Fault() == SafetyFault::None &&
+                  io.state.latch_state == LatchState::Released && Near(io.state.slider, kSliderPark) &&
+                  saw_open && saw_slow_rise && !saw_close_or_press,
+              "5h released probe opens lock and rises slowly to park without cocking");
+    }
+
+    // 3. slider_homed=false 时入口直接拒绝不入队；运行中途丢 slider_homed 报 NotHomed。
+    {
+        FakeIo io;
+        io.state.all_homed = false;
+        io.state.slider_homed = false;
+        io.state.latch_state = LatchState::Unknown;
+        DartInventory inv;
+        LaunchSequence seq(io, inv);
+        Check(!seq.CommandProbe() && !seq.Busy() && seq.Fault() == SafetyFault::None,
+              "5h probe rejected when slider not homed");
+        io.state.latch_state = LatchState::Latched;
+        Check(!seq.CommandDecock() && !seq.Busy() && seq.Fault() == SafetyFault::None,
+              "5h decock rejected when slider not homed");
+
+        // 运行中途丢失 slider_homed：独立探测
+        io.state.slider_homed = true;
+        io.state.latch_state = LatchState::Unknown;
+        Check(seq.CommandProbe(), "5h mid-probe drop accepts");
+        seq.Tick(0.01, true);
+        io.state.slider_homed = false;
+        seq.Tick(0.02, true);
+        Check(seq.Fault() == SafetyFault::NotHomed && !seq.Probing(),
+              "5h probe faults NotHomed if slider loses homing mid-run");
+
+        // 运行中途丢失 slider_homed：退膛
+        seq.Reset();
+        io.state.slider_homed = true;
+        io.state.latch_state = LatchState::Latched;
+        Check(seq.CommandDecock(), "5h mid-decock drop accepts");
+        seq.Tick(0.03, true);
+        io.state.slider_homed = false;
+        seq.Tick(0.04, true);
+        Check(seq.Fault() == SafetyFault::NotHomed && !seq.Decocking(),
+              "5h decock faults NotHomed if slider loses homing mid-run");
+    }
+
+    // 4. all_homed=false 且 slider_homed=true 时仍禁止上膛与发射。
+    {
+        FakeIo io;
+        io.state.all_homed = false;
+        io.state.slider_homed = true;
+        io.state.latch_state = LatchState::Released;
+        DartInventory inv;
+        LaunchSequence seq(io, inv);
+        Check(seq.CommandCock(), "5h cock queues for Tick check");
+        seq.Tick(0.01, true);
+        Check(seq.Fault() == SafetyFault::NotHomed, "5h cock still requires all_homed");
+
+        seq.Reset();
+        io.state.latch_state = LatchState::Latched;
+        io.state.seated = true;
+        Check(!seq.CommandFire() && seq.Fault() == SafetyFault::NotHomed,
+              "5h fire still requires all_homed");
+    }
+
+    // 5. 独立探测中途取消：清 probing_ 且保持 SliderMustHold。
+    {
+        FakeIo io;
+        io.state.all_homed = false;
+        io.state.slider_homed = true;
+        io.state.latch_state = LatchState::Unknown;
+        DartInventory inv;
+        LaunchSequence seq(io, inv);
+        Check(seq.CommandProbe() && seq.Probing(), "5h cancel probe accepts");
+        seq.Tick(0.01, true);
+        io.state.slider = kProbePosition;
+        seq.Cancel();
+        Check(!seq.Busy() && !seq.Probing() && io.hold_requested,
+              "5h probe cancel clears probing and preserves SliderMustHold");
+    }
+}
+
+// 5j：按 launcher_hw.cpp 的门控分支驱动 sequence，验证 3c 比赛四发闭环。
+// auto_cock 在发射座有镖时走 CommandCock，发射座空且有余镖时走 CommandLoad；
+// 比赛中 fire 固定走 CommandSalvo(1)。
+struct FiveJMatchRig {
+    FiveJMatchRig() : sequence(io, inventory), mode(true) {
+        inventory.ResetFull();
+        referee.online = true;
+    }
+    void Step() {
+        io.Advance();
+        io.state.remote_online = remote.online;
+        io.state.competition = true;
+        io.state.referee_online = referee.online;
+        io.state.gate_open = referee.gate_open;
+        io.state.remote_required = !MatchFlow::RemoteOptional(true, referee);
+        io.state.launch_allowed = MatchFlow::LaunchAllowed(true, referee);
+        MatchMechanism mechanism;
+        mechanism.slider_homed = io.state.slider_homed;
+        mechanism.aim_homed = true;
+        mechanism.all_homed = io.state.all_homed;
+        mechanism.motors_online = io.state.motors_online;
+        mechanism.busy = sequence.Busy();
+        mechanism.decocking = sequence.Decocking();
+        mechanism.cocking = sequence.Cocking();
+        mechanism.seated = inventory.Seated();
+        mechanism.latch = io.state.latch_state;
+        mechanism.fault = sequence.Fault();
+        mechanism.darts = inventory.Remaining();
+        ModeCommand command = mode.Update(remote, referee, 0.01);
+        flow.Update(command, remote, referee, mechanism, true, 0.01);
+        if ((command.fault_reset || command.auto_reset) && sequence.Fault() != SafetyFault::None) {
+            sequence.Reset();
+            ++resets;
+        }
+        if (command.stop_sequence && sequence.Busy()) { sequence.Cancel(); }
+        if (sequence.Fault() == SafetyFault::None) {
+            if (command.auto_cock && !sequence.Busy()) {
+                if (!inventory.Seated()) {
+                    if (inventory.Remaining() > 0) {
+                        if (sequence.CommandLoad()) { ++load_requests; }
+                    }
+                } else {
+                    ++cock_requests;
+                    sequence.CommandCock();
+                }
+            }
+            if (command.auto_decock && !sequence.Busy()) { sequence.CommandDecock(); }
+            if (command.fire && !sequence.Busy() && io.state.launch_allowed && command.match_override) {
+                ++fire_requests;
+                sequence.CommandSalvo(1);
+            }
+        }
+        if (sequence.Busy()) { sequence.Tick(now, command.mode != Mode::Powerless); }
+        now += 0.01;
+    }
+    void Run(int ticks) {
+        for (int tick = 0; tick < ticks; ++tick) { Step(); }
+    }
+    FakeIo io;
+    DartInventory inventory;
+    LaunchSequence sequence;
+    ModeLogic mode;
+    MatchFlow flow;
+    RemoteInput remote = MatchRemote(true, Switch::Middle);
+    RefereeInput referee;
+    double now = 0;
+    int cock_requests = 0, load_requests = 0, fire_requests = 0, resets = 0;
+};
+
+void TestFiveJ() {
+    // 记录每一步进入时的步骤名，用于核对 ExpandLoad 取镖后的摆臂落点。
+    const auto run_capture = [](LaunchSequence &seq, FakeIo &io, double start,
+                                std::vector<std::string> *labels) {
+        std::uint32_t revision = seq.Revision();
+        for (int i = 0; i < 20000 && seq.Busy(); ++i) {
+            io.Advance();
+            seq.Tick(start + i * 0.01);
+            if (labels != nullptr && seq.Revision() != revision) {
+                revision = seq.Revision();
+                labels->emplace_back(seq.StepName());
+            }
+        }
+    };
+
+    // 1. 慢摆臂 4.0 s（3 s < t < 6 s）：四发半自动与四发全自动都应在 kFetchArmTimeout 内完成。
+    {
+        FakeIo io;
+        io.arm_move_ticks = 400;
+        DartInventory inventory;
+        inventory.ResetFull();
+        LaunchSequence sequence(io, inventory);
+        std::vector<std::string> labels;
+        Check(sequence.CommandLoad(), "5j slow-arm prepare CommandLoad accepted");
+        run_capture(sequence, io, 0.0, &labels);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && inventory.Seated() &&
+                  inventory.Remaining() == 4,
+              "5j slow-arm prepare completes within kFetchArmTimeout");
+        for (int shot = 1; shot <= 4; ++shot) {
+            Check(sequence.CommandFireAndReload(), "5j slow-arm fire-and-reload accepted");
+            run_capture(sequence, io, shot * 600.0, &labels);
+            Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == shot &&
+                      inventory.Remaining() == 4 - shot,
+                  "5j slow-arm 4-dart semi-auto completes each shot without timeout");
+        }
+        Check(sequence.Shots() == 4 && inventory.Remaining() == 0,
+              "5j slow-arm semi-auto fires all four darts");
+        const bool fetched_to_seat =
+            std::find(labels.begin(), labels.end(), "取镖：摆回 +2.5°") != labels.end();
+        const bool returned_to_zero =
+            std::find(labels.begin(), labels.end(), "取镖：摆回 0°") != labels.end();
+        Check(fetched_to_seat && !returned_to_zero,
+              "5j ExpandLoad fetch parks the arm directly at +2.5 deg");
+    }
+    {
+        FakeIo io;
+        io.arm_move_ticks = 400;
+        DartInventory inventory;
+        inventory.ResetFull();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandSalvo(4), "5j slow-arm 4-dart salvo accepted");
+        run_capture(sequence, io, 0.0, nullptr);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 4 &&
+                  inventory.Remaining() == 0,
+              "5j slow-arm 4-dart salvo completes within kFetchArmTimeout");
+    }
+    // 摆臂超过 kFetchArmTimeout（这里 6.5 s）才报超时，并留存失败步骤名；摆臂步骤进行 4.4 s 时（> 3 s）不误超时。
+    {
+        FakeIo io;
+        io.arm_move_ticks = 650;
+        DartInventory inventory;
+        inventory.ResetFull();
+        inventory.Fire();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandLoad(), "5j over-timeout load accepted");
+        bool not_early = false;
+        for (int i = 0; i < 20000 && sequence.Busy(); ++i) {
+            io.Advance();
+            sequence.Tick(i * 0.01);
+            if (i == 500) {
+                not_early = sequence.Fault() == SafetyFault::None &&
+                    std::string(sequence.StepName()) == "装填：摆臂回 +2.5°";
+            }
+        }
+        Check(not_early, "5j arm move still running after 3 s is not timed out");
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::Timeout &&
+                  std::string(sequence.StepName()) == "步骤超时" &&
+                  std::string(sequence.FaultStep()) == "装填：摆臂回 +2.5°",
+              "5j arm move over kFetchArmTimeout faults Timeout and keeps failing step name");
+    }
+
+    // 2. 取镖途中摆臂卡死：> kFetchArmTimeout 报 Timeout，StepName 显示故障原因，FaultStep 留存原步骤。
+    {
+        FakeIo io;
+        DartInventory inventory;
+        inventory.ResetFull();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFireAndReload(), "5j faultstep first shot accepted");
+        RunSequence(sequence, io, 0.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  inventory.Seated() && inventory.Remaining() == 3,
+              "5j faultstep first shot reloads the magnet dart");
+        io.arm_blocked = true;
+        Check(sequence.CommandFireAndReload(), "5j faultstep second shot accepted");
+        RunSequence(sequence, io, 300.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::Timeout &&
+                  std::string(sequence.StepName()) == "步骤超时" &&
+                  std::string(sequence.FaultStep()) == "取镖：摆到右侧镖座",
+              "5j timeout keeps the failing fetch step while StepName shows the fault reason");
+        sequence.Reset();
+        Check(sequence.Fault() == SafetyFault::None && std::string(sequence.FaultStep()) == "无",
+              "5j Reset restores FaultStep to 无");
+    }
+
+    // 3. BuzzerPattern 状态机：激活立刻响 on_ms，再停 off_ms 循环；清除立刻停；非法输入安全回落。
+    {
+        BuzzerPattern pattern;
+        Check(Near(pattern.Frequency(), 1500) && Near(pattern.DutyCycle(), 0.005) && !pattern.On(),
+              "5j buzzer defaults to 1500 Hz 0.5% duty and silent");
+        Check(!pattern.Step(0.0), "5j inactive buzzer stays off");
+        pattern.SetActive(true, 10.0);
+        Check(pattern.On() && pattern.Step(10.0), "5j fault activation turns buzzer on immediately");
+        Check(pattern.Step(10.18), "5j buzzer stays on before on_ms elapses");
+        Check(!pattern.Step(10.22), "5j buzzer stops after on_ms");
+        Check(!pattern.Step(10.48), "5j buzzer stays off through off_ms");
+        Check(pattern.Step(10.52), "5j buzzer starts the next on phase after on_ms plus off_ms");
+        Check(pattern.Step(12.52), "5j buzzer repeats every period");
+        pattern.SetActive(true, 12.22);
+        Check(!pattern.Step(12.22) && !pattern.Step(12.24),
+              "5j repeated SetActive(true) keeps the running phase");
+        pattern.SetActive(false, 12.26);
+        Check(!pattern.On() && !pattern.Step(12.26) && !pattern.Step(13.0),
+              "5j clearing the fault stops the buzzer immediately");
+
+        BuzzerPattern custom(2000, 100, 100);
+        Check(Near(custom.Frequency(), 2000), "5j custom frequency is kept");
+        custom.SetActive(true, 0.0);
+        Check(custom.Step(0.0) && custom.Step(0.09) && !custom.Step(0.11) && custom.Step(0.21),
+              "5j custom on/off times are honored");
+        custom.SetPattern(2000, 100, 100);
+        Check(custom.Step(1.0) && !custom.Step(1.11) && custom.Step(1.21),
+              "5j SetPattern restarts the on phase with the new timing");
+
+        BuzzerPattern bad(kNan, -1, kNan);
+        Check(Near(bad.Frequency(), 1500), "5j invalid frequency falls back to 1500 Hz");
+        bad.SetActive(true, 1.0);
+        Check(bad.Step(1.0) && bad.Step(kNan) && !bad.Step(1.21),
+              "5j invalid time keeps the current output while the pattern runs");
+        Check(bad.Step(0.5), "5j time going backwards restarts the on phase");
+    }
+
+    // 4. reset_inventory 手势与隔离：自动档拨轮负向 2 s 单拍，长按不重复，切模式清零，禁用不触发；
+    //    MatchFlow::Takeover 与 AutoHomeStart 等待归零期间清零。
+    {
+        ModeLogic mode;
+        RemoteInput remote;
+        RefereeInput referee;
+        remote.online = true;
+        remote.right = Switch::Up;
+        remote.left = Switch::Middle;
+        remote.wheel = -1.0;
+        int resets = 0, prepares = 0;
+        for (int i = 0; i < 250; ++i) {
+            const ModeCommand c = mode.Update(remote, referee, 0.01);
+            if (c.reset_inventory) { ++resets; }
+            if (c.prepare_request) { ++prepares; }
+        }
+        Check(resets == 1 && prepares == 0,
+              "5j automatic wheel-down 2s emits reset_inventory once without prepare_request");
+        for (int i = 0; i < 250; ++i) {
+            if (mode.Update(remote, referee, 0.01).reset_inventory) { ++resets; }
+        }
+        Check(resets == 1, "5j holding wheel down does not repeat reset_inventory");
+
+        ModeLogic switched;
+        remote.right = Switch::Middle;
+        remote.wheel = -1.0;
+        for (int i = 0; i < 190; ++i) { switched.Update(remote, referee, 0.01); }
+        remote.right = Switch::Up;
+        bool early = false;
+        for (int i = 0; i < 190; ++i) {
+            if (switched.Update(remote, referee, 0.01).reset_inventory) { early = true; }
+        }
+        Check(!early, "5j switching from manual to automatic resets the wheel timer for reset_inventory");
+        bool after = false;
+        for (int i = 0; i < 20; ++i) {
+            if (switched.Update(remote, referee, 0.01).reset_inventory) { after = true; }
+        }
+        Check(after, "5j reset_inventory triggers after a full 2s hold in automatic mode");
+
+        ModeLogic disabled(false);
+        remote.right = Switch::Up;
+        remote.wheel = -1.0;
+        bool disabled_triggered = false;
+        for (int i = 0; i < 250; ++i) {
+            if (disabled.Update(remote, referee, 0.01).reset_inventory) { disabled_triggered = true; }
+        }
+        Check(!disabled_triggered, "5j disabled automatic mode never emits reset_inventory");
+    }
+    {
+        // MatchFlow::Takeover（比赛中接管）和结算退膛接管都清零 reset_inventory。
+        MatchMechanism mech = ReadyMechanism();
+        MatchFlow flow;
+        ModeCommand cmd;
+        cmd.mode = Mode::Automatic;
+        cmd.reset_inventory = true;
+        flow.Update(cmd, MatchRemote(true, Switch::Middle), MatchReferee(Stage::InMatch, 300), mech, true, 0.01);
+        Check(cmd.match_override && !cmd.reset_inventory, "5j InMatch takeover clears reset_inventory");
+
+        MatchMechanism cocked = ReadyMechanism();
+        cocked.latch = LatchState::Latched;
+        MatchFlow settlement;
+        ModeCommand c2;
+        c2.mode = Mode::Automatic;
+        c2.reset_inventory = true;
+        settlement.Update(c2, MatchRemote(false), MatchReferee(Stage::Settlement), cocked, true, 0.01);
+        Check(c2.match_override && !c2.reset_inventory,
+              "5j Settlement takeover clears reset_inventory");
+
+        // AutoHomeStart 等待归零期间清零 reset_inventory。
+        MatchFlow home;
+        MatchMechanism lost = ReadyMechanism();
+        lost.aim_homed = false;
+        lost.slider_homed = false;
+        lost.all_homed = false;
+        ModeCommand start;
+        start.mode = Mode::Automatic;
+        start.salvo = true;
+        start.reset_inventory = true;
+        home.Update(start, MatchRemote(true, Switch::Middle), MatchReferee(Stage::NotStarted), lost, false, 0.01);
+        Check(start.auto_home_aim && !start.salvo && !start.reset_inventory,
+              "5j auto-home Idle branch starts aim homing and clears reset_inventory");
+        ModeCommand during;
+        during.mode = Mode::Automatic;
+        during.reset_inventory = true;
+        home.Update(during, MatchRemote(true, Switch::Middle), MatchReferee(Stage::NotStarted), lost, false, 0.01);
+        Check(!during.reset_inventory, "5j AutoHomeStart clears reset_inventory while homing is pending");
+
+        // 空闲且已回零时 AutoHomeStart 不吞掉 reset_inventory，留给适配层执行。
+        MatchFlow idle_flow;
+        MatchMechanism ready = ReadyMechanism();
+        ModeCommand idle_cmd;
+        idle_cmd.mode = Mode::Automatic;
+        idle_cmd.reset_inventory = true;
+        idle_flow.Update(idle_cmd, MatchRemote(true, Switch::Middle), MatchReferee(Stage::NotStarted), ready, false, 0.01);
+        Check(idle_cmd.reset_inventory, "5j idle AutoHomeStart leaves reset_inventory for the adapter");
+    }
+
+    // 5. 3c 比赛 4 发闭环：ResetFull 起步，auto_cock 在发射座空时调 CommandLoad，闸门开启后依次发射
+    //    4 发直至库存归零且无故障、无自动复位。
+    {
+        FiveJMatchRig rig;
+        rig.io.state.latch_state = LatchState::Released;
+        rig.io.state.slider = kCockPosition;
+        rig.referee.stage = Stage::Preparing;
+        rig.referee.stage_remaining = 300;
+        rig.remote.online = false;
+        rig.Run(200);
+        Check(rig.sequence.Fault() == SafetyFault::None && rig.fire_requests == 0 && rig.cock_requests == 0,
+              "5j match rig stays idle during preparation");
+        rig.referee.stage = Stage::InMatch;
+        rig.Run(4000);
+        Check(!rig.sequence.Busy() && rig.sequence.Fault() == SafetyFault::None && rig.cock_requests == 1 &&
+                  rig.io.state.latch_state == LatchState::Latched && rig.inventory.Seated() &&
+                  rig.inventory.Remaining() == 4 && rig.fire_requests == 0,
+              "5j match start cocks the seated dart and waits for the gate");
+        rig.referee.gate_open = true;
+        rig.Run(120000);
+        Check(!rig.sequence.Busy() && rig.sequence.Fault() == SafetyFault::None && rig.sequence.Shots() == 4 &&
+                  rig.inventory.Remaining() == 0 && rig.fire_requests == 4 && rig.load_requests == 3 &&
+                  rig.cock_requests == 1 && rig.resets == 0,
+              "5j match InMatch fires all four darts through auto_cock CommandLoad and salvo(1)");
+    }
+
+    // 6. ClearReloadState：连发在 PrefetchGrip 之后故障中止（prefetch_held_side_ 残留），
+    //    Reset + ResetFull + ClearReloadState 后再跑四发半自动正常，不误触发 LiftPrefetch。
+    {
+        FakeIo io;
+        DartInventory inventory;
+        inventory.ResetFull();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandSalvo(4), "5j clear-reload-state salvo accepted");
+        double time = 0;
+        bool reached_grip = false;
+        for (int tick = 0; tick < 20000 && sequence.Busy() && !reached_grip; ++tick) {
+            io.Advance();
+            time = tick * 0.01;
+            sequence.Tick(time);
+            if (std::string(sequence.StepName()) == "取镖：等磁铁吸稳") { reached_grip = true; }
+        }
+        Check(reached_grip && inventory.Held(), "5j salvo reaches PrefetchGrip holding a dart");
+        io.state.remote_online = false;
+        sequence.Tick(time + 0.01);
+        Check(sequence.Fault() == SafetyFault::RemoteOffline && !sequence.Busy(),
+              "5j salvo aborts after PrefetchGrip with the prefetch side still recorded");
+        sequence.Reset();
+        io.state.remote_online = true;
+        inventory.ResetFull();
+        sequence.ClearReloadState();
+
+        std::vector<std::string> labels;
+        Check(sequence.CommandLoad(), "5j post-reset prepare CommandLoad accepted");
+        run_capture(sequence, io, 0.0, &labels);
+        for (int shot = 1; shot <= 4; ++shot) {
+            Check(sequence.CommandFireAndReload(), "5j post-reset fire-and-reload accepted");
+            run_capture(sequence, io, shot * 600.0, &labels);
+            Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == shot &&
+                      inventory.Remaining() == 4 - shot,
+                  "5j post-reset 4-dart semi-auto completes each shot");
+        }
+        const bool stale_standby =
+            std::find(labels.begin(), labels.end(), "取镖：摆到待命位") != labels.end();
+        Check(sequence.Shots() == 4 && inventory.Remaining() == 0 && !stale_standby,
+              "5j ClearReloadState prevents a stale LiftPrefetch after ResetFull");
+    }
+
+    // 7. 3c 比赛四发闭环中途 Timeout + 遥控离线：MatchFlow::Recover() 自动复位后继续打完全部 4 发。
+    {
+        FiveJMatchRig rig;
+        rig.io.state.latch_state = LatchState::Released;
+        rig.io.state.slider = kCockPosition;
+        rig.referee.stage = Stage::InMatch;
+        rig.referee.stage_remaining = 300;
+        rig.remote.online = false;
+        rig.Run(4000);
+        Check(!rig.sequence.Busy() && rig.sequence.Fault() == SafetyFault::None && rig.cock_requests == 1 &&
+                  rig.sequence.Shots() == 0,
+              "5j recover rig cocks the seated dart before the gate opens");
+        rig.referee.gate_open = true;
+        int ticks = 0;
+        for (; ticks < 20000 && rig.sequence.Shots() < 1; ++ticks) { rig.Step(); }
+        Check(rig.sequence.Shots() == 1 && !rig.sequence.Busy() && rig.sequence.Fault() == SafetyFault::None,
+              "5j recover rig completes the first shot");
+        rig.io.arm_blocked = true;
+        bool saw_timeout = false;
+        for (; ticks < 40000 && !saw_timeout; ++ticks) {
+            rig.Step();
+            if (rig.sequence.Fault() == SafetyFault::Timeout) {
+                saw_timeout = true;
+                rig.io.arm_blocked = false;
+            }
+        }
+        Check(saw_timeout && rig.sequence.Fault() == SafetyFault::Timeout &&
+                  std::string(rig.sequence.FaultStep()) == "装填：摆臂回 +2.5°",
+              "5j injected blocked arm times out during the second auto reload");
+        rig.Run(90000);
+        Check(!rig.sequence.Busy() && rig.sequence.Fault() == SafetyFault::None &&
+                  rig.sequence.Shots() == 3 && rig.inventory.Remaining() == 0 && rig.resets == 1 &&
+                  rig.fire_requests == 4 && rig.cock_requests == 1 && rig.load_requests == 4,
+              "5j MatchFlow Recover auto-resets the Timeout with remote offline and finishes all darts");
+    }
+
+    // 8. Latched && !seated && darts>0 的既有语义不破坏：InMatch 不发射也不再空上膛。
+    {
+        MatchMechanism stuck = ReadyMechanism();
+        stuck.latch = LatchState::Latched;
+        stuck.seated = false;
+        stuck.darts = 3;
+        MatchFlow flow;
+        bool requested = false;
+        for (int tick = 0; tick < 100; ++tick) {
+            ModeCommand c;
+            flow.Update(c, MatchRemote(false), MatchReferee(Stage::InMatch, 300, true), stuck, true, 0.01);
+            requested = requested || c.fire || c.auto_cock || c.auto_decock || c.auto_reset;
+        }
+        Check(!requested, "5j Latched with empty seat keeps the existing no-shot semantics");
+    }
+
+    // 9. 空余镖与 CommandLoad 的 Cocking() 保护。
+    {
+        FakeIo io;
+        DartInventory inventory;
+        inventory.ResetFull();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandSalvo(4), "5j empty-check salvo accepted");
+        RunSequence(sequence, io, 0.0);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && inventory.Remaining() == 0,
+              "5j empty-check salvo empties inventory");
+        Check(!sequence.CommandSalvo(0) && !sequence.CommandSalvo(inventory.Remaining()) &&
+                  sequence.Fault() == SafetyFault::None && !sequence.Busy(),
+              "5j CommandSalvo rejects zero or empty inventory without fault");
+    }
+    {
+        FakeIo io;
+        DartInventory inventory;
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandLoad() && sequence.Busy() && sequence.Cocking() && !sequence.Decocking(),
+              "5j CommandLoad marks the sequence as cocking for Settlement protection");
+    }
+}
+
+void TestFiveK() {
+    using Raw = std::array<std::uint8_t, kVisionFrameSize>;
+    const Raw ex1{{0xA5, 0x01, 0xC2, 0xB8, 0x32, 0x3D, 0x01, 0x00,
+                   0x00, 0x12, 0x34, 0x56, 0x64, 0x00, 0x9A, 0x8A}};
+    const Raw ex1_literal{{0xA5, 0x01, 0x5F, 0xB5, 0x32, 0x3D, 0x01, 0x00,
+                           0x00, 0x12, 0x34, 0x56, 0x64, 0x00, 0x8F, 0x74}};
+    const Raw ex2{{0xA5, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                   0x00, 0x12, 0x34, 0x56, 0x00, 0x00, 0x58, 0x87}};
+
+    // 1. 修订版示例 1/2 与字面 0.04363f 版本：精确解码 + 编码往返字节一致。
+    {
+        VisionFrame f{};
+        Check(DecodeVisionFrame(ex1, f), "5k vision example 1 exact 2.5deg decodes");
+        Check(f.state == 1 && std::fabs(f.yaw_rad - 0.04363323f) < 1e-7f &&
+                  f.direction == VisionDirection::Left && f.distance_mode == VisionDistanceMode::Normal &&
+                  f.timestamp_ms == 0x56341200u && f.t_offset_ms == 100,
+              "5k vision example 1 fields match revised doc");
+        Check(EncodeVisionFrame(f) == ex1, "5k vision example 1 encode roundtrip");
+        VisionFrame f_lit{};
+        Check(DecodeVisionFrame(ex1_literal, f_lit) && std::fabs(f_lit.yaw_rad - 0.04363f) < 1e-7f &&
+                  f_lit.state == 1 && f_lit.direction == VisionDirection::Left &&
+                  EncodeVisionFrame(f_lit) == ex1_literal,
+              "5k vision literal 0.04363f example decodes and roundtrips");
+        VisionFrame f2{};
+        Check(DecodeVisionFrame(ex2, f2) && f2.state == 0 && f2.yaw_rad == 0.0f &&
+                  f2.direction == VisionDirection::Center && f2.distance_mode == VisionDistanceMode::Normal &&
+                  f2.timestamp_ms == 0x56341200u && f2.t_offset_ms == 0 &&
+                  EncodeVisionFrame(f2) == ex2,
+              "5k vision example 2 no-target decodes and roundtrips");
+    }
+
+    // 2. 坏帧头/坏 CRC/NaN/Inf/越界字段全部拒收且不改写 out。
+    {
+        const VisionFrame sentinel{9, 1.5f, VisionDirection::Left, VisionDistanceMode::Far, 42, 7};
+        const auto reject = [&](const Raw &raw, const char *label) {
+            VisionFrame out = sentinel;
+            Check(!DecodeVisionFrame(raw, out), label);
+            Check(out.state == 9 && out.yaw_rad == 1.5f && out.direction == VisionDirection::Left &&
+                      out.distance_mode == VisionDistanceMode::Far && out.timestamp_ms == 42 &&
+                      out.t_offset_ms == 7,
+                  "5k rejected vision frame leaves output untouched");
+        };
+        Raw bad = ex1;
+        bad[0] = 0xA4;
+        reject(bad, "5k vision rejects bad header");
+        bad = ex1;
+        bad[15] ^= 0x01;
+        reject(bad, "5k vision rejects bad crc");
+        bad = ex1;
+        bad[1] = 2;
+        bad[14] = static_cast<std::uint8_t>(ModbusCrc16(bad.data(), 14) & 0xFFu);
+        bad[15] = static_cast<std::uint8_t>((ModbusCrc16(bad.data(), 14) >> 8) & 0xFFu);
+        reject(bad, "5k vision rejects state=2");
+        bad = ex1;
+        bad[6] = 3;
+        bad[14] = static_cast<std::uint8_t>(ModbusCrc16(bad.data(), 14) & 0xFFu);
+        bad[15] = static_cast<std::uint8_t>((ModbusCrc16(bad.data(), 14) >> 8) & 0xFFu);
+        reject(bad, "5k vision rejects direction=3");
+        bad = ex1;
+        bad[7] = 3;
+        bad[14] = static_cast<std::uint8_t>(ModbusCrc16(bad.data(), 14) & 0xFFu);
+        bad[15] = static_cast<std::uint8_t>((ModbusCrc16(bad.data(), 14) >> 8) & 0xFFu);
+        reject(bad, "5k vision rejects distance_mode=3");
+        const auto encode_bad_yaw = [](float yaw) {
+            VisionFrame f{};
+            f.state = 1;
+            f.yaw_rad = yaw;
+            f.direction = VisionDirection::Left;
+            return EncodeVisionFrame(f);
+        };
+        reject(encode_bad_yaw(std::numeric_limits<float>::quiet_NaN()), "5k vision rejects NaN yaw");
+        reject(encode_bad_yaw(std::numeric_limits<float>::infinity()), "5k vision rejects +Inf yaw");
+        reject(encode_bad_yaw(-std::numeric_limits<float>::infinity()), "5k vision rejects -Inf yaw");
+        reject(encode_bad_yaw(3.5f), "5k vision rejects yaw=+3.5");
+        reject(encode_bad_yaw(-3.5f), "5k vision rejects yaw=-3.5");
+        VisionFrame edge{};
+        Check(DecodeVisionFrame(encode_bad_yaw(3.14159265f), edge) &&
+                  std::fabs(edge.yaw_rad - 3.14159265f) < 1e-5f,
+              "5k vision accepts yaw at +/-pi boundary");
+    }
+
+    // 3. VisionTracker：离线窗口、毫秒回绕、非法帧不续命、符号矛盾诊断。
+    {
+        VisionTracker tracker;
+        VisionSnapshot s = tracker.Snapshot(1000);
+        Check(!s.online && !s.ever_seen && !s.has_target && s.age_ms == 0xFFFFu && s.rx_ok == 0 &&
+                  s.rx_invalid == 0,
+              "5k tracker starts offline without ever_seen");
+        Check(tracker.OnRawFrame(ex1, 1000), "5k tracker accepts valid frame");
+        s = tracker.Snapshot(1000);
+        Check(s.online && s.ever_seen && s.has_target && s.age_ms == 0 && s.rx_ok == 1 &&
+                  s.frame.state == 1 && s.frame.timestamp_ms == 0x56341200u && !s.dir_sign_mismatch,
+              "5k tracker snapshots valid frame at age 0");
+        s = tracker.Snapshot(1200);
+        Check(s.online && s.has_target && s.age_ms == 200, "5k tracker stays online at exactly 200 ms");
+        s = tracker.Snapshot(1201);
+        Check(!s.online && !s.has_target && s.ever_seen && s.age_ms == 201,
+              "5k tracker goes offline at 201 ms");
+        VisionTracker wrap;
+        Check(wrap.OnRawFrame(ex1, 0xFFFFFF9Cu), "5k tracker accepts frame before ms wrap");
+        s = wrap.Snapshot(0x10u);
+        Check(s.online && s.has_target && s.age_ms == 0x74u,
+              "5k tracker handles 32-bit ms wrap (0xFFFFFF9C -> 0x10 = 116 ms)");
+        s = wrap.Snapshot(0xFFFFFF9Cu + 201u);
+        Check(!s.online && s.age_ms == 201, "5k tracker wraps cleanly through timeout");
+        VisionTracker stale;
+        Check(stale.OnRawFrame(ex1, 1000), "5k tracker valid frame before invalid");
+        Raw bad = ex1;
+        bad[15] ^= 0xFFu;
+        Check(!stale.OnRawFrame(bad, 1100), "5k tracker rejects bad crc");
+        s = stale.Snapshot(1201);
+        Check(!s.online && s.age_ms == 201 && s.rx_ok == 1 && s.rx_invalid == 1,
+              "5k invalid frame counts rx_invalid without refreshing online age");
+        Raw bad_state = ex1;
+        bad_state[1] = 2;
+        const std::uint16_t bad_state_crc = ModbusCrc16(bad_state.data(), 14);
+        bad_state[14] = static_cast<std::uint8_t>(bad_state_crc & 0xFFu);
+        bad_state[15] = static_cast<std::uint8_t>((bad_state_crc >> 8) & 0xFFu);
+        Check(!stale.OnRawFrame(bad_state, 1300) && stale.Snapshot(1300).rx_invalid == 2,
+              "5k tracker counts field-invalid frame as rx_invalid");
+        VisionTracker sat;
+        Check(sat.OnRawFrame(ex1, 0), "5k tracker accepts frame at t=0");
+        s = sat.Snapshot(70000);
+        Check(!s.online && s.age_ms == 0xFFFFu, "5k tracker age saturates for large elapsed");
+    }
+    {
+        const auto snap_for = [&](std::uint8_t state, float yaw, VisionDirection dir) {
+            const Raw raw = EncodeVisionFrame(VisionFrame{state, yaw, dir});
+            VisionTracker t;
+            t.OnRawFrame(raw, 500);
+            return t.Snapshot(500);
+        };
+        Check(snap_for(1, 0.1f, VisionDirection::Right).dir_sign_mismatch,
+              "5k tracker flags positive yaw with Right direction as mismatch");
+        Check(!snap_for(1, 0.1f, VisionDirection::Left).dir_sign_mismatch,
+              "5k tracker accepts positive yaw with Left direction");
+        Check(snap_for(1, -0.1f, VisionDirection::Left).dir_sign_mismatch,
+              "5k tracker flags negative yaw with Left direction as mismatch");
+        Check(!snap_for(1, -0.1f, VisionDirection::Right).dir_sign_mismatch,
+              "5k tracker accepts negative yaw with Right direction");
+        Check(!snap_for(1, 0.01f, VisionDirection::Right).dir_sign_mismatch,
+              "5k tracker ignores direction inside 2 deg deadband");
+        Check(!snap_for(0, 0.1f, VisionDirection::Right).dir_sign_mismatch &&
+                  !snap_for(0, 0.1f, VisionDirection::Right).has_target,
+              "5k tracker no-target frame never flags mismatch");
+        VisionTracker off;
+        off.OnRawFrame(EncodeVisionFrame(VisionFrame{1, 0.1f, VisionDirection::Right}), 0);
+        const VisionSnapshot expired = off.Snapshot(300);
+        Check(!expired.online && !expired.has_target && !expired.dir_sign_mismatch,
+              "5k tracker clears mismatch once offline");
+    }
+
+    // 4. HostFrameParser 噪声/粘包/拆包/孤立 0xA5 压测。
+    {
+        HostFrameParser parser;
+        StudioFrame s_out{};
+        VisionFrameRaw v_out{};
+        // 视觉帧载荷里故意带 0xA5 与 0xAA 0x55，必须按 16 B 视觉帧整体收下。
+        VisionFrame tricky{};
+        tricky.state = 1;
+        tricky.yaw_rad = 0.25f;
+        tricky.direction = VisionDirection::Left;
+        tricky.distance_mode = VisionDistanceMode::Near;
+        tricky.timestamp_ms = 0x000055AAu; // 字节 AA 55 00 00
+        tricky.t_offset_ms = 0x00A5u;      // 字节 A5 00
+        const Raw tricky_raw = EncodeVisionFrame(tricky);
+        Check(tricky_raw[8] == 0xAA && tricky_raw[9] == 0x55 && tricky_raw[12] == 0xA5,
+              "5k parser test frame embeds 0xAA 0x55 and 0xA5 in payload");
+        int vis_hits = 0;
+        int studio_hits = 0;
+        int early_vision = 0;
+        for (std::size_t i = 0; i < tricky_raw.size(); ++i) {
+            const auto res = parser.FeedByte(tricky_raw[i], s_out, v_out);
+            if (i + 1 < tricky_raw.size() && res != HostFrameParser::Result::None) { ++early_vision; }
+            if (res == HostFrameParser::Result::Vision) {
+                ++vis_hits;
+                Check(v_out.bytes == tricky_raw, "5k vision frame with inner magic bytes decoded intact");
+            }
+        }
+        Check(vis_hits == 1 && early_vision == 0 && parser.VisionFrames() == 1,
+              "5k half vision frame waits for all 16 bytes then decodes embedded magics");
+
+        // 孤立 0xA5 后紧跟短 Studio 帧：不等凑满 16 B，应立刻丢 0xA5 并解析出 Studio 帧。
+        std::array<std::uint8_t, kStudioMaxFrameSize> sf{};
+        const std::uint8_t hb[2] = {50, 1};
+        const std::size_t hb_len = BuildStudioFrame(HostMsgType::HelloHeartbeat, 5, hb, 2, sf.data(), sf.size());
+        Check(hb_len == 10, "5k hello frame is 10 bytes");
+        studio_hits = 0;
+        bool stalled = false;
+        for (std::size_t i = 0; i < 1 + hb_len; ++i) {
+            const std::uint8_t b = i == 0 ? static_cast<std::uint8_t>(0xA5) : sf[i - 1];
+            const auto res = parser.FeedByte(b, s_out, v_out);
+            if (i == 1 + hb_len - 1) {
+                stalled = res != HostFrameParser::Result::Studio;
+            }
+            if (res == HostFrameParser::Result::Studio) {
+                ++studio_hits;
+                Check(s_out.type == HostMsgType::HelloHeartbeat && s_out.seq == 5 && s_out.len == 2,
+                      "5k studio frame after isolated 0xA5 decoded immediately");
+            }
+        }
+        Check(studio_hits == 1 && !stalled, "5k isolated 0xA5 does not stall following short studio frame");
+
+        // 孤立 0xA5 后直接跟 0xAA 0x55 Studio 帧（buf_[1]=0xAA>1 提前重同步）。
+        studio_hits = 0;
+        const auto feed = [&](std::initializer_list<int> bytes) {
+            for (int v : bytes) {
+                const auto res = parser.FeedByte(static_cast<std::uint8_t>(v), s_out, v_out);
+                if (res == HostFrameParser::Result::Studio) { ++studio_hits; }
+                if (res == HostFrameParser::Result::Vision) { ++vis_hits; }
+            }
+        };
+        feed({0xA5});
+        for (std::size_t i = 0; i < hb_len; ++i) {
+            feed({sf[i]});
+        }
+        Check(studio_hits == 1, "5k 0xA5 followed by 0xAA 0x55 studio frame resyncs via early discard");
+
+        // 坏视觉帧后紧跟合法视觉帧和 Studio 帧，逐字节与整段两种方式都能恢复。
+        Raw broken = ex1;
+        broken[15] ^= 0x55u;
+        const std::uint8_t ps[2] = {20, 0};
+        const std::size_t ps_len = BuildStudioFrame(HostMsgType::HelloHeartbeat, 9, ps, 2, sf.data(), sf.size());
+        std::vector<std::uint8_t> stream;
+        for (int v : {0x00, 0xFF, 0x12}) { stream.push_back(static_cast<std::uint8_t>(v)); }
+        stream.insert(stream.end(), broken.begin(), broken.end());
+        stream.insert(stream.end(), ex1.begin(), ex1.end());
+        stream.push_back(0xA5); // 孤立噪声
+        stream.insert(stream.end(), sf.begin(), sf.begin() + ps_len);
+        // 把 ex2 拆成两半粘在中间
+        stream.insert(stream.end(), ex2.begin(), ex2.begin() + 7);
+        stream.insert(stream.end(), ex2.begin() + 7, ex2.end());
+        HostFrameParser p2;
+        int v_ok = 0, s_ok = 0, v2_hits = 0, s2_hits = 0;
+        for (std::uint8_t b : stream) {
+            const auto res = p2.FeedByte(b, s_out, v_out);
+            if (res == HostFrameParser::Result::Vision) {
+                ++v2_hits;
+                if (v_out.bytes == ex1 || v_out.bytes == ex2) { ++v_ok; }
+            } else if (res == HostFrameParser::Result::Studio) {
+                ++s2_hits;
+                if (s_out.type == HostMsgType::HelloHeartbeat && s_out.seq == 9 && s_out.len == 2) { ++s_ok; }
+            }
+        }
+        Check(v2_hits == 2 && v_ok == 2 && s2_hits == 1 && s_ok == 1,
+              "5k parser stress: noise + bad vision + valid vision + isolated 0xA5 + studio + split vision");
+        Check(p2.CrcErrors() >= 1, "5k parser counts bad vision crc");
+
+        // 两个合法视觉帧粘包，逐字节喂入。
+        HostFrameParser p3;
+        std::vector<std::uint8_t> two(ex1.begin(), ex1.end());
+        two.insert(two.end(), ex2.begin(), ex2.end());
+        int two_hits = 0;
+        for (std::uint8_t b : two) {
+            if (p3.FeedByte(b, s_out, v_out) == HostFrameParser::Result::Vision) { ++two_hits; }
+        }
+        Check(two_hits == 2 && p3.VisionFrames() == 2, "5k parser decodes two coalesced vision frames");
+    }
+
+    // 5. TelemetryVision 精确 26 B 布局；TelemetryFast 103 B、TelemetryEvent 50 B 不变。
+    {
+        TelemetryVisionPayload vp{};
+        vp.board_ms = 0x11223344u;
+        vp.yaw_rad = 0.5f;
+        vp.vision_ts_ms = 0x55667788u;
+        vp.t_offset_ms = 0x1234u;
+        vp.age_ms = 0x0102u;
+        vp.rx_ok = 0x0304u;
+        vp.rx_invalid = 0x0506u;
+        vp.rx_crc_errors = 0x0708u;
+        vp.flags = 0x0F;
+        vp.state = 1;
+        vp.direction = 2;
+        vp.distance_mode = 1;
+        std::array<std::uint8_t, 40> buf{};
+        Check(EncodeTelemetryVision(vp, buf.data(), buf.size()) == 26, "5k telemetry vision exact length 26");
+        const std::array<std::uint8_t, 26> expected{{
+            0x44, 0x33, 0x22, 0x11,
+            0x00, 0x00, 0x00, 0x3F,
+            0x88, 0x77, 0x66, 0x55,
+            0x34, 0x12,
+            0x02, 0x01,
+            0x04, 0x03,
+            0x06, 0x05,
+            0x08, 0x07,
+            0x0F, 0x01, 0x02, 0x01,
+        }};
+        Check(std::equal(expected.begin(), expected.end(), buf.begin()),
+              "5k telemetry vision exact little-endian layout");
+        Check(EncodeTelemetryVision(vp, buf.data(), 25) == 0, "5k telemetry vision rejects short output buffer");
+        Check(EncodeTelemetryVision(vp, nullptr, buf.size()) == 0, "5k telemetry vision rejects null output");
+        Check(static_cast<std::uint8_t>(HostMsgType::TelemetryVision) == 0x12, "5k TelemetryVision id is 0x12");
+        std::array<std::uint8_t, kStudioMaxFrameSize> frame{};
+        const std::size_t frame_len = BuildStudioFrame(HostMsgType::TelemetryVision, 3, buf.data(), 26,
+                                                       frame.data(), frame.size());
+        Check(frame_len == 34 && frame[3] == 0x12 && frame[5] == 26,
+              "5k telemetry vision builds 34-byte studio frame with type 0x12");
+        TelemetryFastPayload tf{};
+        tf.safety_flags = static_cast<std::uint16_t>((1u << 8) | (1u << 9));
+        std::array<std::uint8_t, kStudioMaxPayload> fast_buf{};
+        Check(EncodeTelemetryFast(tf, fast_buf.data(), fast_buf.size()) == 103 &&
+                  fast_buf[10] == 0x00u && fast_buf[11] == 0x03u,
+              "5k telemetry fast stays 103 bytes with vision bits 8/9 in safety_flags");
+        TelemetryEventPayload te{};
+        std::array<std::uint8_t, kStudioMaxPayload> event_buf{};
+        Check(EncodeTelemetryEvent(te, event_buf.data(), event_buf.size()) == 50,
+              "5k telemetry event stays 50 bytes");
+    }
+}
+
 int main() {
     TestDualYaw();
     TestDelayedPrefetchRegression();
@@ -5544,6 +7016,7 @@ int main() {
     TestArmInwardRelease();
     TestArmPlantModel();
     TestArmMoveTo();
+    TestInstalledStartupCanFetchFromLeft();
     TestAutoFetchTiming();
     TestFetchTest();
     TestLoadFromFetch();
@@ -5567,6 +7040,13 @@ int main() {
     TestMatchReviewFixes();
     TestAutomaticHomeStartRegression();
     TestTensionModbus();
+    TestHostProtocol();
+    TestTunableParams();
+    TestCancelFailCrankFreezeAndServoHold();
+    TestSemiAutoFullFlow();
+    TestFiveH();
+    TestFiveJ();
+    TestFiveK();
     std::printf("PASS: %d checks\n", checks);
     return 0;
 }

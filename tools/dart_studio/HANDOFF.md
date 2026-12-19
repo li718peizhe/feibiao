@@ -1,0 +1,192 @@
+# 视觉与上位机交接（DartStudio / 视觉链路）
+
+写给接手视觉和上位机这条线的人或 AI。固件与机构那条线的交接在仓库根目录 `handoff.md`，不归这份管。这份只写：链路结构、已经验过的、没验的、坑在哪、下一步。
+
+最后更新：2026-12-19（BIAO 相机链路与串口遥测实测通过；画面偏暗定位为默认曝光过低；修代理拦截与侧车重连；BIAO 适配已提交上游）。
+
+---
+
+## 0. 当前状态速览
+
+| 项 | 状态 |
+|---|---|
+| 上游 `li718peizhe/feibiao` main | `dc2ba04`（5k 只读显示、`f33cc9e` fake_vision、v1.1 协议与 5k 任务文档）+ 本次提交（BIAO 相机接入、代理与侧车重连修复） |
+| 小电脑 `~/feibiao` | 已同步到 `dc2ba04` 及本次提交；`BIAO/` 用 `.git/info/exclude` 排除，不随仓库走 |
+| BIAO 相机画面接入 DartStudio | **已实现并出帧**；默认 exposure=4000/gain=0 画面极暗（均值 16），50000/gain 10 均值 147 正常，现场待把曝光/增益写入 yaml |
+| 未提交改动 | 无（BIAO 适配 4 改 + 4 新、代理修复、侧车重连修复均已提交） |
+
+---
+
+## 1. 链路结构
+
+### 1.1 固件链路（5k 只读显示，已验）
+
+```
+视觉侧                     小电脑（Ubuntu）                         上位机
+fake_vision.py / 真视觉  →  /tmp/ttyDartVision (PTY)  →  bridge_agent.py  →  ws://127.0.0.1:8766
+                                                        ↓ 独占 /dev/ttyACM0（C 板 USB CDC，115200）
+DartStudio（http 8760 / ws 8761）── connect_bridge ──────────────────────────┘
+```
+
+- `bridge_agent.py --vision-pty <path>`：独占物理串口，建 PTY 符号链接给视觉进程，用同一把写锁把视觉的 `0xA5` 帧和上位机的 `0xAA 0x55` 帧整帧原子写入串口。不加 `--vision-pty` 时行为与旧版相同（单客户端直通）。
+- `--vision-pty` 依赖 `pty` 模块，**Windows 不可用**（代码里显式拒绝）。
+- 协议有两套，别混：
+  - 视觉→电控：`VisionPacket` 16 B，`0xA5`，布局见 `下位机开发协议文档.md` 4.1 节与 `tools/fake_vision.py`。
+  - 上位机↔电控：`0xAA 0x55` Studio 帧，见 `tools/dart_studio/protocol.py`。
+  - 视觉状态经固件转成 `TELEMETRY_VISION (0x12)` 二进制遥测上报，DartStudio 解码后显示 VIS 胶囊和「视觉输入」卡。
+
+### 1.2 BIAO 相机链路（本次新增，独立于固件链路）
+
+```
+BIAO ROS 2 节点（无需 DISPLAY）                 DartStudio 后端                         浏览器
+mortar_vision_node                            tools/vision_ros_source.py
+  /camera/debug_image  ──rclpy 订阅──>  VisionSnapshot ──> /api/vision/stream.mjpg ──> 相机画面面板
+  /tx/target_state     ─────────────>   ──> vision_biao (WS 20Hz) ──> VIS 胶囊/HUD/遥测卡/示波器
+  /tx/target_position  ─────────────>
+  /target_detected, /target_coordinates
+```
+
+- **完全只读**：sidecar 只订阅、不发布、不碰串口，不改变 BIAO 节点任何行为与帧率。BIAO 节点照常用 `debug.display_mode:=none` 后台跑，ROS 不依赖 `DISPLAY`。
+- `tools/vision_ros_source.py`：独立线程跑最小 rclpy 执行器（`SingleThreadedExecutor.spin_once`），图像 QoS 用 `RELIABLE` 匹配发布端默认 QoS（原 `BEST_EFFORT` 在发布端重启后偶发收不到帧，已改）；JPEG 编码加 `max_width=1280`，长边等比缩放。
+- `server.py`：
+  - `/api/vision/frame`、`/api/vision/stream.mjpg`（MJPEG）、`/api/vision/status`（JSON）
+  - WS 消息 `vision_biao`：字段与固件 `0x12` 同构（`online/ever_seen/has_target/direction/direction_name/yaw_deg/age_ms/...`），前端复用同一套显示
+  - 新增命令行 `--bind`（默认 `127.0.0.1`，局域网浏览器访问用 `0.0.0.0`）、`--no-vision`（关闭 BIAO ROS 源）
+  - `probe_twin()`：本机缺 `mujoco` 或 `simulation/` 时禁用 3D 面板，HTTP 端点直接 503，前端折叠面板让位给相机画面
+- 前端（`web/index.html`、`web/vision.js`、`web/style.css`）：
+  - 左栏顶部新增「相机画面」面板（3D 孪生之上），状态灯 / fps / 延迟 / 冻结 / 重连 / 放大（放大时隐藏孪生与示波器）
+  - HUD：`STATE / YAW / DIR / DET / XYZ`
+  - 顶栏 `VIS` 胶囊与遥测页「BIAO ROS 视觉源」卡片
+  - 示波器「视觉 / Yaw」预设新增 `BIAO` 曲线与 `tx state`
+
+## 2. 仓库与分支
+
+| 位置 | 状态 |
+|---|---|
+| `li718peizhe/feibiao` main | `dc2ba04`（`02e0f68` 5k 只读显示 → `f33cc9e` fake_vision → `dc2ba04` v1.1 协议文档 + plans 文档） |
+| 小电脑 `~/feibiao` | 已 `git merge --ff-only` 到 `dc2ba04`。**BIAO 适配的 4 个改动文件不在上游**（上游未动这四个文件，合并无冲突）：`server.py`、`web/index.html`、`web/style.css`、`web/twin.js`；另加 3 个新文件待首次提交：`tools/vision_ros_source.py`、`tools/dart_studio/web/vision.js`、`tools/dart_studio/HANDOFF.md`、`tools/dart_studio/bench_vision.py` |
+| `BIAO/` | 挂在 `~/feibiao` 下，是独立的 ROS 2 工程（`fx-githup/BIAO` 远端），已用 `.git/info/exclude` 排除，不进入上游仓库 |
+| `fx-githup/BIAO` | mortar 视觉 ROS 工程，**就是本次接入的视觉节点**；`BIAO/install/` 已在本机构建 |
+
+## 3. 已验过的（2026-12-19）
+
+### 3.1 固件 A5 解析（台架，真实串口）
+
+板上镜像确认为 5k（`Dart vis` 行存在）。板子初始状态 `mode=0 fault=遥控器离线 darts=4 home=0 latch=0`，全程 `mode=0`，没有电机动作。
+
+注入器 `tools/dart_studio/bench_vision.py`（单进程收发，避免 CDC 口被多进程抢），用法 `python3 bench_vision.py --seconds 8 --wave sweep`。
+
+| 用例 | 固件 `Dart vis` 输出 |
+|---|---|
+| 有目标，±0.5 rad，30 Hz 扫描 | `st=1`，`yaw` 实时跟随，`dir` 随符号在 1/2 切换，稳定后 `on=1 age=20~30ms inv=0` |
+| `state=0` 无目标帧 | `st=0 yaw=0.0000 dir=0`，`on=1`（在线但无目标） |
+| 连续坏 CRC 149 帧 | `ok` 冻结在 741 不动、`inv=0`，超时后 `on=0` |
+
+结论：固件 CRC 拦截生效，坏帧被静默丢弃。**`inv` 不被 CRC 错帧推高**，统计的是语义非法帧——「按 `e` 后 `inv` 递增」这个预期不成立。
+
+### 3.2 全链路遥测（fake_vision → PTY → bridge → DartStudio）
+
+- `online=true`、`has_target=true`、`t_offset_ms=20`、`age_ms=0~30`、`rx_invalid=0`
+- `yaw_deg` 随扫描在约 ±2.4° 摆动，`direction` 与 yaw 符号一致、`dir_sign_mismatch=false`
+- `rx_ok` 单调递增（窗口内 5996 → 6463）
+
+### 3.3 停发与恢复
+
+对假视觉 `SIGSTOP`：首个离线样本 `age_ms=710`、`online=false`；判定门限落在 **560~710 ms**，不是预期的约 200 ms。`SIGCONT` 后恢复。
+
+2026-12-19 晚直读串口 `0x12` 遥测复测：停发后首个离线样本在约 **204 ms**（`age=300, online=false`），与固件 200 ms 超时一致；DartStudio 界面层 560~710 ms 的差异未再复测。
+
+### 3.4 BIAO 相机接入（本次新增）
+
+| 项 | 结果 |
+|---|---|
+| BIAO 包构建 | `colcon build --symlink-install` 通过（Humble，海康 MVS） |
+| 话题 | `/camera/debug_image`、`/camera/target_pose`、`/camera/target_point`、`/target_coordinates`、`/target_detected`、`/tx/target_position`、`/tx/target_state` 均在发布 |
+| sidecar 订阅 | `/api/vision/status` → `connected=true`，`topics={target_detected:83, debug_image:29}`，`frame_age_ms≈176` |
+| 图像解码 | 2592×1944 `bgr8`，`step=7776`，数据长度 = `h*step`，解码链路正确 |
+| `/api/vision/frame` | HTTP 200，`image/jpeg`，约 22 KB |
+| 画面亮度（默认 4000 / gain 0） | 均值 16.4 / max 24，几乎全黑，但帧间有变化（确实在采图） |
+| 画面亮度（启动参数 `camera.exposure:=20000`） | 均值 41.1 / max 60 |
+| 画面亮度（启动参数 `camera.exposure:=50000 -p camera.gain:=10`） | 均值 147.0 / max 220 / p99 214，有内容不过曝 |
+| 协议 / 会话单测 | `test_protocol.py` + `test_sessions.py` 共 13 项全过；`test_twin.py` 因本机无 `mujoco` 失败（预期） |
+
+画面偏暗的判定：解码链路正确，是**默认曝光值过低**，不是相机故障。启动时 `-p camera.exposure:=...` / `-p camera.gain:=...` 覆盖有效；`ros2 param set camera.exposure` 运行时不生效（节点只在构造时写相机寄存器），正式改必须改 `BIAO/config/system_config.yaml` 后重启节点。
+
+### 3.5 串口遥测与视觉帧注入回读（2026-12-19 晚，真实串口）
+
+- 发 Studio 心跳后解析到 `0x02 HelloAck`、`0x10 TelemetryFast`（20 Hz）、`0x11 TelemetryEvent`、`0x12 TelemetryVision`（20 Hz），累计 390 帧 **CRC 错 0**。
+- `TelemetryFast` 样例 `mode=0 fault=1`（遥控器离线）、`online_mask=31`、`homed_mask=16`、`safety_flags=0`、滑块 2.84/3.30 mm，与文本 `Dart` 行一致；RS485 拉力 `raw=18`、`n` 递增、`age=5~13 ms`。
+- 灌 90 帧 `state=1` 扫角 -0.4~+0.4 rad：`0x12` 回读 yaw 0.364~0.400 跟随、`flags=0x07`（online+ever_seen+has_target）、`age=10~30 ms`、`rx_ok` 递增、`rx_invalid=0`、`rx_crc_errors=0`；灌 `state=0` 变 `flags=0x03`；停发约 204 ms 后 `online=false`。`Dart vis` 文本行同步变化。
+
+## 4. 没验的 / 待确认
+
+1. **曝光/增益最终值**：已确认默认 4000/gain 0 过暗是曝光值所致（50000/gain 10 正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。
+2. **浏览器页面没实际打开**：相机面板、VIS 胶囊配色、孪生折叠效果只测了 HTTP/JSON 口径，未目视确认布局。
+3. **`/tx/target_position` 未收到推送**：BIAO 节点只在检测到目标（或卡尔曼预测）且 `serial.enable` 打开时才走发送分支……注意：`sendMissilePacket` 里的 `tx_state_pub_` 只在 `serial_fd_>=0` 时发布，因此 **`serial.enable: false` 时 `/tx/target_state` 不会有消息**；`/tx/target_position` 由 `publishTargetPoint` 发布、不受串口影响。DartStudio 的 `vision_biao.online` 依赖 `yaw_age`，即 `/tx/target_position`；现场台架需确认目标被检测到时 `online` 正常。
+4. **Bad CRC 的 Studio 口径未复测**：`rx_crc_errors` 首读就是 298，来源没解释（可能是启动期 CDC 噪声）。要在该计数器口径下单独灌坏帧，确认它真的递增。
+5. **按键路径未验**：`p` / `e` / `s` 只在 `sys.stdin.isatty()` 时可用；重定向或后台运行读不到键。台架按这些键必须前台手按。
+6. **离线门限与 `inv` 语义要回查固件**：板上 5k 视觉实现的源码不在本仓库。
+
+## 5. 坑
+
+1. **固件源码缺口**：`dart-fw/Modules/local/DartLauncher/src` 和 `xrobot-local/` 里搜不到 `0xA5` 解析或 `vis on=` 打印。板上镜像的视觉实现不在本仓库源码中，改门限、改 `inv`、加 `Dart vis` CRC 计数之前必须先找回源码或确认在哪个模块。
+2. **本机全局代理（已修）**：`http_proxy/https_proxy/all_proxy=http://127.0.0.1:7890`，`no_proxy` 里的 `127.*` 通配 `websockets`/`curl` 不识别。现 `transport.py:139` 已传 `proxy=None`，`test_sessions.py` / `test_twin.py` 改用 `ProxyHandler({})` 和 `proxy=None`，DartStudio 连本地桥不再走代理，不用再 `env -u`；`curl` 仍需 `--noproxy '*'` 或把 `127.0.0.1,localhost` 加进 `no_proxy`。
+3. **端口冲突**：本机 8760/8761 可能被别的 DartStudio 实例占着（曾见 `python3 -m tools.dart_studio.server --bind 127.0.0.1`，cwd `~/feibiao`）。台架前先查：`ss -ltn | grep -E '8760|8761|8766'`。启动失败表现为旧实例返回 404（`/api/vision/*` 是新端点）。
+4. **`mujoco` 未安装**：本机 twin 不可用；本次已加 `probe_twin()`，后端自动禁用并在前端折叠 3D 面板，不再抛栈影响连接与遥测。
+5. **一个串口只能一个进程独占**：桥接启动后别再用 `cat /dev/ttyACM0` 或 DartStudio 直连串口；多进程抢 CDC 会互相把对方读空。BIAO 节点开 `serial.enable: true` 时也独占 `/dev/ttyACM0`，与桥接冲突，二选一。
+6. **BIAO 节点改参数需重启**：`camera.exposure` / `gain` / HSV 等只在构造时读入，`ros2 param set` 无效。改 `BIAO/config/*.yaml` 后重启进程。
+7. **BIAO 节点重启**：SIGTERM 后日志打印“安全关闭完成”但进程可能不退出（卡在 SDK 线程），需要再 SIGKILL；启动新实例前确认旧进程已退。另外原图像订阅用的 `BEST_EFFORT` 在发布端重启后偶发收不到帧（`target_detected` 正常、`debug_image` 不再涨），改 `RELIABLE` 后连续 6 次重启均恢复；若再现先重启 DartStudio 恢复。
+
+## 6. 台架复现
+
+### 6.1 固件链路（桥接）
+
+```bash
+cd ~/feibiao
+
+# A：桥接（独占串口）
+python3 tools/dart_studio/bridge_agent.py --port /dev/ttyACM0 --vision-pty /tmp/ttyDartVision
+
+# B：DartStudio（在 tools/ 下启动；本地代理已在 transport.py 用 proxy=None 绕过）
+cd tools && python3 -m dart_studio.server
+# 打开 http://127.0.0.1:8760，连接方式选「桥接」，地址 ws://127.0.0.1:8766
+
+# C：假视觉（必须前台终端，否则按键无效）
+python3 tools/fake_vision.py --port /tmp/ttyDartVision --wave sweep
+```
+
+看三处：顶栏 `VIS` 胶囊由灰变绿；「视觉输入」卡 `yaw` 在扫、`t_offset` 是几十毫秒；C 终端 `p` 停发后胶囊转离线。
+
+### 6.2 BIAO 相机链路
+
+```bash
+# 1) 构建（首次或改 C++ 后）
+cd ~/feibiao/BIAO && source /opt/ros/humble/setup.bash
+colcon build --symlink-install --packages-select mortar_vision_system
+
+# 2) 启动视觉节点（无需 DISPLAY）
+source install/setup.bash
+ros2 launch mortar_vision_system mortar_vision.launch.py
+#   后台/无声运行：display_mode 在 config/system_config.yaml 里设 none
+
+# 3) 启动 DartStudio（不要和 bridge_agent 同时抢 /dev/ttyACM0）
+cd ~/feibiao
+source /opt/ros/humble/setup.bash
+python3 -m tools.dart_studio.server --bind 127.0.0.1
+#   局域网浏览器访问用 --bind 0.0.0.0；不需要相机画面加 --no-vision
+
+# 4) 自检
+curl -s --noproxy '*' http://127.0.0.1:8760/api/vision/status
+curl -s --noproxy '*' -o /tmp/f.jpg -w '%{http_code} %{content_type}\n' http://127.0.0.1:8760/api/vision/frame
+```
+
+打开的页面里左栏顶部就是「相机画面」；若一直占位符，先看 `status` 的 `connected` / `frame_age_ms` / `error`。
+
+## 7. 下一步（按顺序）
+
+1. 等用户判定 5k 是否算通过。判定前不要动固件相关视觉代码。
+2. 现场确定 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 并写入（默认 4000/gain 0 过暗）；对引导灯实测目标检测、`/tx/target_position` 和 `VIS` 胶囊。
+3. 在浏览器里目视确认相机面板、VIS 胶囊和孪生折叠布局，再单独复测 `crc_err` 增量。
+4. BIAO 适配已提交到上游（本次提交）；可考虑给 `tools/dart_studio` 加 `requirements.txt`（`websockets` 已装在本机 `~/.local`，`pyserial` 需装）。
+5. `transport.py` 代理已修；`fake_vision.py` 按键改成同时支持 tty 和后台（未做）。
+6. 找回板上 5k 视觉实现的固件源码（本仓库缺失）；固件 200 ms 离线已由 `0x12` 遥测确认（约 204 ms），`inv` 语义待源码核对。

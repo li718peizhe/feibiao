@@ -136,7 +136,7 @@ class NetworkBridgeTransport(Transport):
     async def _ws_main(self) -> None:  # pragma: no cover
         while not self._stop.is_set():
             try:
-                async with websockets.connect(self.ws_url) as ws:
+                async with websockets.connect(self.ws_url, proxy=None) as ws:
                     self.state = "connected"
                     while not self._stop.is_set():
                         while self._tx_buf:

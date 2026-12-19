@@ -94,7 +94,8 @@ class TestTwinAndScope(unittest.TestCase):
         srv = start_http_server(0, engine)
         port = srv.server_address[1]
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/twin/frame", timeout=5.0) as resp:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(f"http://127.0.0.1:{port}/api/twin/frame", timeout=5.0) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers.get("Content-Type"), "image/jpeg")
                 body = resp.read()

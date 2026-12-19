@@ -1160,3 +1160,118 @@ dialog h3 {
   gap: 8px;
   margin-top: 14px;
 }
+
+/* ============================================================
+   BIAO 相机画面（ROS /camera/debug_image 推流）
+   ============================================================ */
+.vision-panel {
+  flex: 1.15;
+  min-height: 210px;
+}
+
+.vision-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 45%, #0f1620 0%, #06090d 85%);
+}
+
+#visionStream {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #05070a;
+}
+
+#visionStream.hidden {
+  opacity: 0;
+}
+
+.vision-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 18px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.vision-placeholder strong {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vision-placeholder.hidden {
+  display: none;
+}
+
+.vision-hud {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.vision-hud-chip {
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 10, 16, 0.72);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(2px);
+}
+
+/* 相机画面放大占满左栏（示波器临时隐藏） */
+.vision-panel.maximized {
+  flex: 1 1 auto;
+}
+
+.left-pane.has-vision-max .twin-panel,
+.left-pane.has-vision-max .scope-panel {
+  display: none;
+}
+
+@media (max-width: 1100px) {
+  .vision-panel {
+    min-height: 180px;
+  }
+}
+
+/* MuJoCo 不可用时折叠孪生面板，把空间让给相机画面 */
+.twin-panel.twin-unavailable {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.twin-panel.twin-unavailable .twin-viewport {
+  min-height: 64px;
+  background: #0a0f16;
+}
+
+.twin-panel.twin-unavailable .twin-overlay-top,
+.twin-panel.twin-unavailable .twin-overlay-bottom {
+  display: none;
+}
+
+.twin-panel.twin-unavailable .twin-placeholder {
+  position: static;
+  padding: 12px;
+}

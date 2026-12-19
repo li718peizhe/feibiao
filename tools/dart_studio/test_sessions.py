@@ -153,8 +153,10 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                 http_port, port = await asyncio.wait_for(ready, 3)
                 base = f"http://127.0.0.1:{http_port}"
 
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
                 def get(path):
-                    with urllib.request.urlopen(base + path, timeout=3) as response:
+                    with opener.open(base + path, timeout=3) as response:
                         return response.read().decode()
 
                 html = await asyncio.to_thread(get, "/")
@@ -163,7 +165,7 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                 match = re.search(r"ws://\$\{location.hostname\}:(\d+)/", script)
                 self.assertIsNotNone(match)
                 self.assertEqual(int(match[1]), port)
-                async with websockets.connect(f"ws://127.0.0.1:{match[1]}/") as ws:
+                async with websockets.connect(f"ws://127.0.0.1:{match[1]}/", proxy=None) as ws:
                     await ws.send(json.dumps({"action": "export_diff"}))
                     self.assertEqual(json.loads(await asyncio.wait_for(ws.recv(), 2))["type"], "diff")
             finally:

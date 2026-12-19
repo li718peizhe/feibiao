@@ -9,6 +9,7 @@ import http.server
 import json
 import math
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -16,6 +17,16 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 import websockets
+
+# BIAO 视觉数据源位于 tools/ 下（与本包同级目录的上一层）
+_TOOLS_DIR = str(Path(__file__).resolve().parent.parent)
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+try:
+    from vision_ros_source import RosVisionSource, VisionSnapshot
+except ImportError:  # pragma: no cover - 独立发布 dart_studio 时可缺失
+    RosVisionSource = None  # type: ignore
+    VisionSnapshot = None  # type: ignore
 
 from .protocol import (
     ACK_STATUS_NAMES,
@@ -83,6 +94,10 @@ class StudioEngine:
         self.record_t0: float = 0.0
         self.record_path: Optional[str] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
+        # BIAO 视觉数据源（ROS 2 sidecar）；由 run_server 按需启动
+        self.vision: Optional[object] = VisionSnapshot() if VisionSnapshot is not None else None
+        self.vision_source: Optional[object] = None
+        self.twin_available = True  # MuJoCo 不可用时为 False，HTTP 端点直接 503
 
     def next_seq(self) -> int:
         self.seq = (self.seq + 1) & 0xFF
@@ -206,7 +221,8 @@ class StudioEngine:
                 encode_rs485_baud_migrate(target_baud_code),
             )
         elif action == "start_twin":
-            self.twin.start_window()
+            if self.twin_available:
+                self.twin.start_window()
         elif action == "stop_twin":
             self.twin.stop()
         elif action == "twin_camera":
@@ -275,7 +291,61 @@ class StudioEngine:
                             json.dumps({"t": round(now - self.record_t0, 4), "hex": raw.hex()}) + "\n"
                         )
                     await self._dispatch_studio(sf)
+            await self._poll_vision(now)
             await asyncio.sleep(0.01)
+
+    def probe_twin(self) -> bool:
+        """检测本机是否具备 MuJoCo 孪生渲染能力（缺 mujoco/simulation 时禁用面板）。"""
+        try:
+            import importlib.util
+            if importlib.util.find_spec("mujoco") is None:
+                self.twin_available = False
+                return False
+            from .twin import SIM_DIR  # noqa: F401  (保证 simulation 路径可导入)
+            if not os.path.isdir(SIM_DIR):
+                self.twin_available = False
+                return False
+            self.twin_available = True
+            return True
+        except Exception:
+            self.twin_available = False
+            return False
+
+    async def vision_status_message(self) -> dict:
+        """BIAO ROS 视觉源状态（供前端状态灯与 /api/vision/status）。"""
+        if self.vision is None:
+            return {"type": "vision_status", "available": False, "connected": False,
+                    "error": "vision_ros_source 不可用", "frame_age_ms": None,
+                    "tx_state": 0, "yaw_rad": 0.0, "yaw_age_ms": None, "detected": False}
+        snap = self.vision.snapshot()
+        return {"type": "vision_status", "available": True, **snap["status"],
+                "frame_age_ms": snap["frame_age_ms"], "frame_seq": snap["frame_seq"],
+                "tx_state": snap["tx_state"], "yaw_rad": snap["yaw_rad"],
+                "yaw_age_ms": snap["yaw_age_ms"], "detected": snap["detected"]}
+
+    async def _poll_vision(self, now: float) -> None:
+        """把 BIAO 视觉源的 ROS 话题低频转成 Studio 遥测消息，供前端复用。"""
+        if self.vision is None or now - getattr(self, "_last_vision_bcast", 0.0) < 0.05:
+            return
+        self._last_vision_bcast = now
+        msg = await self.vision_status_message()
+        snap = self.vision.snapshot()
+        has_frame = snap["frame_age_ms"] is not None and snap["frame_age_ms"] <= 1500
+        has_tx = snap["yaw_age_ms"] is not None and snap["yaw_age_ms"] <= 1500
+        if not has_frame and not has_tx and not msg.get("connected"):
+            return
+        # 与固件 0x12 视觉遥测同构，前端复用同一套显示
+        direction = 0 if msg["tx_state"] == 0 else (1 if msg["yaw_rad"] > 0 else 2)
+        await self.broadcast({
+            "type": "vision_biao",
+            **msg,
+            "vision_ts_ms": int(now * 1000) & 0xFFFFFFFF,
+            "age_ms": snap["yaw_age_ms"] if snap["yaw_age_ms"] is not None else 65535,
+            "direction": direction,
+            "direction_name": VISION_DIRECTION_NAMES.get(direction, str(direction)),
+            "has_target": msg["tx_state"] == 1,
+            "online": has_tx,
+        })
 
     async def _dispatch_studio(self, sf: StudioFrame) -> None:
         if sf.msg_type == MsgType.HELLO_ACK and len(sf.payload) >= 8:
@@ -355,7 +425,7 @@ class StudioHTTPHandler(http.server.SimpleHTTPRequestHandler):
     ws_port: int
 
     def log_message(self, format: str, *args) -> None:  # pragma: no cover
-        if args and isinstance(args[0], str) and "/api/twin/" in args[0]:
+        if args and isinstance(args[0], str) and ("/api/twin/" in args[0] or "/api/vision/" in args[0]):
             return
         super().log_message(format, *args)
 
@@ -376,17 +446,83 @@ class StudioHTTPHandler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/twin/stream.mjpg" and self.engine is not None:
             self._handle_twin_stream()
             return
+        if path == "/api/vision/frame" and self.engine is not None:
+            self._handle_vision_frame()
+            return
+        if path == "/api/vision/stream.mjpg" and self.engine is not None:
+            self._handle_vision_stream()
+            return
+        if path == "/api/vision/status" and self.engine is not None:
+            self._handle_vision_status()
+            return
         super().do_GET()
+
+    def _handle_vision_status(self) -> None:
+        assert self.engine is not None
+        import asyncio as _asyncio
+        msg = _asyncio.run(self.engine.vision_status_message())
+        body = json.dumps(msg, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _vision_snapshot(self):
+        assert self.engine is not None and self.engine.vision is not None
+        return self.engine.vision.snapshot()
+
+    def _handle_vision_frame(self) -> None:
+        snap = self._vision_snapshot()
+        if not snap["frame"]:
+            self.send_error(503, "Vision frame not ready")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(snap["frame"])))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(snap["frame"])
+
+    def _handle_vision_stream(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        last_seq = -1
+        try:
+            while True:
+                snap = self._vision_snapshot()
+                data, seq = snap["frame"], snap["frame_seq"]
+                if not data or seq == last_seq:
+                    time.sleep(0.02)
+                    continue
+                last_seq = seq
+                header = (
+                    "--frame\r\n"
+                    "Content-Type: image/jpeg\r\n"
+                    f"Content-Length: {len(data)}\r\n\r\n"
+                ).encode("ascii")
+                self.wfile.write(header)
+                self.wfile.write(data)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def _handle_twin_frame(self) -> None:
         assert self.engine is not None
+        if not self.engine.twin_available:
+            self.send_error(503, "MuJoCo twin unavailable on this host")
+            return
         twin = self.engine.twin
         twin.start_window()
         data, mime, seq = twin.get_latest_frame()
         if not data:
             data, mime, seq = twin.wait_for_frame(seq, timeout=2.0)
         if not data:
-            self.send_error(503, "Twin frame not ready")
+            self.send_error(503, "Twin frame not ready (mujoco/simulation missing?)")
             return
         self.send_response(200)
         self.send_header("Content-Type", mime)
@@ -426,7 +562,8 @@ class StudioHTTPHandler(http.server.SimpleHTTPRequestHandler):
 
 
 def start_http_server(
-    port: int, engine: Optional[StudioEngine] = None, *, ws_port: int = 8761
+    port: int, engine: Optional[StudioEngine] = None, *, ws_port: int = 8761,
+    bind: str = "127.0.0.1",
 ) -> http.server.ThreadingHTTPServer:  # pragma: no cover
     class _Handler(StudioHTTPHandler):
         pass
@@ -434,14 +571,25 @@ def start_http_server(
     _Handler.engine = engine
     _Handler.ws_port = ws_port
     handler = functools.partial(_Handler, directory=str(WEB_DIR))
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    srv = http.server.ThreadingHTTPServer((bind, port), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
 
-async def run_server(http_port: int = 8760, ws_port: int = 8761) -> None:  # pragma: no cover
+async def run_server(
+    http_port: int = 8760,
+    ws_port: int = 8761,
+    bind: str = "127.0.0.1",
+    vision: bool = True,
+) -> None:  # pragma: no cover
     engine = StudioEngine()
-    engine.twin.start_window()
+    if engine.probe_twin():
+        engine.twin.start_window()
+    else:
+        print("MuJoCo 3D 孪生不可用（缺少 mujoco 或 simulation/），已禁用该面板渲染")
+    if vision and RosVisionSource is not None and engine.vision is not None:
+        engine.vision_source = RosVisionSource(engine.vision)
+        engine.vision_source.start()
 
     async def ws_handler(ws):
         engine.clients.add(ws)
@@ -456,16 +604,20 @@ async def run_server(http_port: int = 8760, ws_port: int = 8761) -> None:  # pra
             if not engine.clients:
                 engine.send_studio(MsgType.ACTUATOR_RELEASE_ALL)
 
-    async with websockets.serve(ws_handler, "127.0.0.1", ws_port) as endpoint:
+    async with websockets.serve(ws_handler, bind, ws_port) as endpoint:
         ws_port = endpoint.sockets[0].getsockname()[1]
-        http = start_http_server(http_port, engine, ws_port=ws_port)
-        print(f"DartStudio Web UI: http://127.0.0.1:{http.server_port}/")
-        print(f"DartStudio WebSocket: ws://127.0.0.1:{ws_port}/")
+        http = start_http_server(http_port, engine, ws_port=ws_port, bind=bind)
+        print(f"DartStudio Web UI: http://{bind}:{http.server_port}/")
+        print(f"DartStudio WebSocket: ws://{bind}:{ws_port}/")
+        if engine.vision_source is not None:
+            print(f"BIAO 视觉源: ROS 2 话题 /camera/debug_image + /tx/*（--no-vision 可关闭）")
         try:
             await engine.poll_loop()
         finally:
             await asyncio.to_thread(http.shutdown)
             http.server_close()
+            if engine.vision_source is not None:
+                engine.vision_source.stop()
             engine.twin.stop()
 
 
@@ -473,8 +625,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="DartStudio 上位机服务")
     ap.add_argument("--http-port", type=int, default=8760)
     ap.add_argument("--ws-port", type=int, default=8761)
+    ap.add_argument("--bind", default="127.0.0.1",
+                    help="监听地址；用 0.0.0.0 允许局域网浏览器访问")
+    ap.add_argument("--no-vision", action="store_true",
+                    help="不启动 BIAO ROS 2 视觉源（默认启动）")
     args = ap.parse_args()
-    asyncio.run(run_server(args.http_port, args.ws_port))
+    asyncio.run(run_server(args.http_port, args.ws_port, args.bind, not args.no_vision))
 
 
 if __name__ == "__main__":

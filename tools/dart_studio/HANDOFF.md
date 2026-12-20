@@ -182,6 +182,14 @@ mortar_vision_node                            tools/vision_ros_source.py
 板子已是 5m（`kVisionYawGain` id45 初始 0、`kVisionAimTolerance` id46=0.002618 rad=0.15°）。遥控器把 yaw 点开到左侧 2.70° 后：V0=0.0472 rad(2.70°) dir=1，P0=81.7190 rad；写 `kVisionYawGain=+100` 后固件 3 步走到 V1=0.0337 rad(1.93°) dir=1，P1=94.4578 rad，日志 `视觉瞄准: 停止 yaw=1.92deg`；`gain=(P1-P0)/(V0-V1)=+945.1`（几何参考 ±949.5）。详见 `records/20261220_16m_baseline/gain_calibration_round1.md`。
 注意：`TelemetryFast.yaw_pos` 单位是 **rad**（固件文本 `Dart ... yaw=%.2frev` 是 rad÷2π）。当前板子 RAM 中 gain 暂为 100。
 
+### 3.11 5m 收敛/安全验证（2026-12-20，gain=+945）
+
+- 靶对中后 yaw_pos≈0 时 V≈0.019°、dir=0（靶在十字线交点；`orientation_yaw=-0.0215` 未改）。
+- 正向（左）峰值 +1.899° → 到位 +0.017°、dir=0、`到位 yaw=0.02deg`；反向（右）峰值 -2.165° → -0.0088°、dir=0、`到位 yaw=-0.01deg`；ΔP/ΔV 复核 945.0。均 fault=0。
+- 停发离线保持（SIGSTOP 2.5 s）：`on=0 age=2378ms flags=2`，yaw_target/yaw_pos 不变、fault=0；恢复后 flags=7。
+- 符号矛盾帧（yaw=+3.44° dir=2）：`flags=15, dir_sign_mismatch=true`，yaw_target/yaw_pos 不变、fault=0；注意 2° 死区（|yaw|≤2° 不判矛盾）。
+- 详见 `records/20261220_16m_baseline/gain_convergence_tests.md`。当前 RAM gain=945。
+
 ## 4. 没验的 / 待确认
 
 1. **相机是否随 yaw 转（最高优先，现场实物确认）**：转发射架时画面必须跟着转；若相机固定底座，BIAO 的 `yaw` 含义不适用于 5m 增量步进，需改绝对位置方案。

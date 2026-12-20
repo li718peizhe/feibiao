@@ -20,3 +20,7 @@
 
 参考：几何旧值约 ±949.5，本轮实测 +945.1（差 0.5%）。
 当前板子 RAM 中 `kVisionYawGain` 仍为 `100`（未写最终值，等电控确认）。
+
+## 后续操作
+- 标定读数完成后已把 `kVisionYawGain` 写回 **0**（param_ack OK），冻结视觉驱动；此时 `yaw_pos≈0.0009 rad`、`yaw_target=0`、mode=1、fault=0（yaw 已在零位附近），视觉当前无检测目标（`Dart vis st=0`）。
+- 下一步等待：机械/靶对中 + `orientation_yaw` 现场重标 → 再写 `+945` 做 ±5 rev 收敛/到位验证。

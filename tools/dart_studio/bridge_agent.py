@@ -43,11 +43,15 @@ async def bridge_main(port: str, baudrate: int, host: str, ws_port: int, vision_
 
             async def rx_loop():
                 while True:
-                    n = ser.in_waiting
-                    if n > 0:
-                        data = ser.read(n)
-                        if data:
-                            await ws.send(data)
+                    try:
+                        n = ser.in_waiting
+                        data = ser.read(n) if n > 0 else b""
+                    except (serial.SerialException, OSError) as exc:
+                        print(f"[bridge] serial read error: {exc}; retry in 0.5s", flush=True)
+                        await asyncio.sleep(0.5)
+                        continue
+                    if data:
+                        await ws.send(data)
                     await asyncio.sleep(0.005)
 
             await asyncio.gather(tx_loop(), rx_loop())
@@ -80,7 +84,10 @@ async def bridge_main(port: str, baudrate: int, host: str, ws_port: int, vision_
     async def write_serial(frames: list) -> None:
         for frame in frames:
             async with write_lock:
-                ser.write(frame)
+                try:
+                    ser.write(frame)
+                except (serial.SerialException, OSError) as exc:
+                    print(f"[bridge] serial write error: {exc}", flush=True)
 
     async def vision_rx_loop() -> None:
         parser = HostFrameParser()
@@ -95,15 +102,20 @@ async def bridge_main(port: str, baudrate: int, host: str, ws_port: int, vision_
 
     async def serial_rx_loop() -> None:
         while True:
-            n = ser.in_waiting
-            if n > 0:
-                data = ser.read(n)
-                if data:
-                    for ws in list(clients):
-                        try:
-                            await ws.send(data)
-                        except Exception:
-                            clients.discard(ws)
+            try:
+                n = ser.in_waiting
+                data = ser.read(n) if n > 0 else b""
+            except (serial.SerialException, OSError) as exc:
+                # CDC 口被抢占/拔出/瞬断时 pyserial 会抛 SerialException；不要拖崩桥接
+                print(f"[bridge] serial read error: {exc}; retry in 0.5s", flush=True)
+                await asyncio.sleep(0.5)
+                continue
+            if data:
+                for ws in list(clients):
+                    try:
+                        await ws.send(data)
+                    except Exception:
+                        clients.discard(ws)
             await asyncio.sleep(0.005)
 
     async def handler(ws):

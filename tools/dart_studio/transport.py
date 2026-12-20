@@ -78,15 +78,23 @@ class SerialTransport(Transport):
     def read_frames(self) -> List[Tuple[str, object]]:
         if not self.is_open:
             return []
-        waiting = getattr(self._ser, "in_waiting", 0)
-        chunk = self._ser.read(max(1, waiting))  # type: ignore[attr-defined]
+        try:
+            waiting = getattr(self._ser, "in_waiting", 0)
+            chunk = self._ser.read(max(1, waiting))  # type: ignore[attr-defined]
+        except Exception:
+            # USB CDC 拔出/被抢占时 pyserial 会抛 SerialException：关闭链路，由上层提示断开
+            self.close()
+            return []
         if not chunk:
             return []
         return self._parser.feed(chunk)
 
     def send_bytes(self, data: bytes) -> None:
         if self.is_open and data:
-            self._ser.write(data)  # type: ignore[attr-defined]
+            try:
+                self._ser.write(data)  # type: ignore[attr-defined]
+            except Exception:
+                self.close()
 
 
 class NetworkBridgeTransport(Transport):

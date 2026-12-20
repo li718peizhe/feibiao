@@ -291,6 +291,12 @@ class StudioEngine:
                             json.dumps({"t": round(now - self.record_t0, 4), "hex": raw.hex()}) + "\n"
                         )
                     await self._dispatch_studio(sf)
+                # 串口/回放中途断开（如 USB CDC 被拔或被其它进程抢占）：通知前端并清理
+                if self.transport is not None and not self.transport.is_open:
+                    was_serial = isinstance(self.transport, SerialTransport)
+                    self._close_transport()
+                    if was_serial:
+                        await self.broadcast({"type": "conn", "connected": False, "mode": "disconnected"})
             await self._poll_vision(now)
             await asyncio.sleep(0.01)
 

@@ -142,6 +142,25 @@ mortar_vision_node                            tools/vision_ros_source.py
 5. **`vision_biao` 消息 type 被覆盖**：`{"type":"vision_biao", **msg}` 里 `msg` 的 `type:"vision_status"` 覆盖了前者，前端收不到。已改为 `**msg` 在前、`"type":"vision_biao"` 在后。
 6. **前端判定改为按 `detected`**：`serial.enable=false` 时 `/tx/target_state` 不会有消息（`tx_available=false`），原来 `has_target` 只看 `tx_state` 会一直"无目标"。现在 `has_target = tx_state==1 or detected`，胶囊/HUD 以 `detected` 为准，`TX 串口未启用` 时 HUD 明示。
 
+### 3.7 BIAO → C 板 串口全链路（2026-12-20，真实串口）
+
+路径：BIAO 节点 `serial.device_name=/tmp/ttyDartVision`（`serial.enable=true`、`serial.debug=true`）→ bridge_agent `--vision-pty /tmp/ttyDartVision` → `/dev/ttyACM0@115200` → C 板 5k 固件 → 回传解析。
+
+| 段 | 实测 |
+|---|---|
+| BIAO 发送 | 日志 `[TX] state=1 yaw=+0.0528 rad (+3.03°) dir=左`，`串口:✓`，约 15 Hz 每帧发（无目标发 state=0） |
+| C 板固件 | `Dart vis on=1 st=1 yaw=0.0528(3.02deg) dir=1 dist=0 toff=0 age=29ms ok=1110 inv=0`（`ok` 递增、`inv=0`） |
+| DartStudio 桥接 | 收到 `hello_ack`（proto 1, schema 0x...）、`telemetry_fast` ~49 Hz、`telemetry_vision`：`online=true, has_target=true, yaw_deg=3.028, direction=1 左侧, age_ms=50, rx_ok=1362, rx_invalid=0, rx_crc_errors=0, dir_sign_mismatch=false, flags=7` |
+| 备注 | 固件当前对视觉是**只读**（仅安全标志 bit8/bit9 和 `Dart vis` 文本），不参与控制 |
+
+本次联调顺手修的：
+
+- `SerialTransport.read_frames/send_bytes` 捕获 `SerialException` 并在失败时关闭链路（之前 `/dev/ttyACM0` 被别的进程占用时 DartStudio 后端直接崩栈）。
+- `poll_loop` 在串口/回放中途断开时广播 `conn connected=false` 并清理 transport。
+- `bridge_agent.py` 的 `serial_rx_loop`/`rx_loop`/`write_serial` 捕获串口异常并 0.5 s 重试，不再整进程崩溃。
+- 坑：`sp_vision25-debug` 的 `auto_aim_debug_mpc` 及其 watchdog 会抢占 `/dev/ttyACM0`，联调前必须停掉（`run_auto_aim_debug_mpc_watchdog.sh` 会自动重启，需连 watchdog 一起停）。
+- 已知缺口：`bridge_agent --vision-pty` 目前只把视觉帧写入串口、把串口 RX 转发给 WebSocket，**不回写到 PTY**，所以 BIAO 收不到 C 板的 0x5A 反馈（开环控制不依赖，影响仅 `/rx/*` 话题为空）。
+
 ## 4. 没验的 / 待确认
 
 1. **曝光/增益最终值**：已确认默认 4000/gain 0 下环境很暗但绿靶灯清晰可检测（50000/gain 10 背景正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。

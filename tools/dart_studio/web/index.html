@@ -944,20 +944,20 @@
         el.textContent = text;
         if (cls !== undefined) el.className = cls;
       };
+      const yawFresh = d.yaw_age_ms !== null && d.yaw_age_ms <= 1500;
+      const yawText = yawFresh ? `${yawDeg >= 0 ? "+" : ""}${yawDeg.toFixed(2)}°` : "—";
+      const detected = !!d.detected;
       // 顶栏 + 相机面板状态灯
       const pill = document.getElementById("bVision");
       if (!d.connected) {
         pill.textContent = "VIS ROS 未连接";
         pill.className = "pill danger";
-      } else if (!d.online) {
-        pill.textContent = "VIS 在线 · 无 tx";
-        pill.className = "pill warn";
-      } else if (d.tx_state === 1) {
-        pill.textContent = `VIS 锁定 ${yawDeg >= 0 ? "+" : ""}${yawDeg.toFixed(2)}°`;
+      } else if (!detected) {
+        pill.textContent = "VIS 在线 · 无目标";
         pill.className = "pill ok";
       } else {
-        pill.textContent = "VIS 无目标";
-        pill.className = "pill ok";
+        pill.textContent = `VIS 锁定 ${yawText}`;
+        pill.className = "pill " + (yawFresh ? "ok" : "warn");
       }
       const srcPill = document.getElementById("visSrcPill");
       if (srcPill) {
@@ -969,10 +969,10 @@
       if (d.error) set("visSrcPill", "ROS 错误");
 
       // 相机 HUD
-      set("visTxState", `STATE ${d.tx_state}`);
-      set("visChipYaw", `YAW ${yawDeg >= 0 ? "+" : ""}${yawDeg.toFixed(2)}°`);
-      set("visChipDir", `DIR ${d.direction_name || d.direction}`);
-      set("visChipDet", `DET ${d.detected ? "✓" : "✗"}`);
+      set("visTxState", d.tx_available ? `TX STATE ${d.tx_state}` : "TX 串口未启用");
+      set("visChipYaw", `YAW ${yawText}`);
+      set("visChipDir", `DIR ${yawFresh && d.has_target ? (d.direction_name || d.direction) : "—"}`);
+      set("visChipDet", `DET ${detected ? "✓" : "✗"}`);
       const c = d.coords;
       set("visChipCoords", c && c.length >= 3
         ? `XYZ ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${c[2].toFixed(2)}` : "XYZ —");
@@ -980,10 +980,12 @@
       // 遥测页 sidecar 卡片
       set("tvBiaoConn", d.connected ? "已连接" : "未连接");
       set("tvBiaoFrameAge", d.frame_age_ms === null ? "—" : `${d.frame_age_ms} ms`);
-      set("tvBiaoState", `${d.tx_state}${d.tx_state === 1 ? " (有目标)" : " (无目标)"}`);
-      set("tvBiaoYaw", `${d.yaw_rad.toFixed(4)} rad / ${yawDeg.toFixed(2)}°`);
+      set("tvBiaoState", d.tx_available
+        ? `${d.tx_state}${d.tx_state === 1 ? " (有目标)" : " (无目标)"}`
+        : `串口未启用（检测=${detected ? 1 : 0}）`);
+      set("tvBiaoYaw", yawFresh ? `${d.yaw_rad.toFixed(4)} rad / ${yawDeg.toFixed(2)}°` : "— (无目标/过期)");
       set("tvBiaoYawAge", d.yaw_age_ms === null ? "—" : `${d.yaw_age_ms} ms`);
-      set("tvBiaoDet", d.detected ? "检测到" : "未检测");
+      set("tvBiaoDet", detected ? "检测到" : "未检测");
       set("tvBiaoCoords", c && c.length >= 3
         ? `${c[0].toFixed(3)} / ${c[1].toFixed(3)} / ${c[2].toFixed(3)}`
         : d.coords ? d.coords.join(" / ") : "—");
@@ -992,16 +994,18 @@
       if (d.error) set("tvBiaoConn", `错误: ${d.error}`);
 
       // 视觉 yaw 送入示波器（与固件 0x12 同轨）
-      const sample = {
-        vis_yaw_deg: yawDeg,
-        vis_t_offset_ms: d.t_offset_ms || 0,
-        vis_age_ms: d.age_ms === undefined ? 65535 : d.age_ms,
-        yaw_pos: lastFastTelemetry ? lastFastTelemetry.yaw_pos : 0,
-      };
-      lastVisionSample = sample;
-      lastVisionSample.biao_yaw_deg = yawDeg;
-      lastVisionSample.biao_tx_state = d.tx_state;
-      scope.push(Object.assign({}, lastFastTelemetry || {}, lastVisionSample));
+      if (yawFresh) {
+        const sample = {
+          vis_yaw_deg: yawDeg,
+          vis_t_offset_ms: d.t_offset_ms || 0,
+          vis_age_ms: d.age_ms === undefined ? 65535 : d.age_ms,
+          yaw_pos: lastFastTelemetry ? lastFastTelemetry.yaw_pos : 0,
+        };
+        lastVisionSample = sample;
+        lastVisionSample.biao_yaw_deg = yawDeg;
+        lastVisionSample.biao_tx_state = detected ? 1 : 0;
+        scope.push(Object.assign({}, lastFastTelemetry || {}, lastVisionSample));
+      }
     }
 
     function toggleVisionMax() {

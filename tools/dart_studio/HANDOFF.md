@@ -2,7 +2,7 @@
 
 写给接手视觉和上位机这条线的人或 AI。固件与机构那条线的交接在仓库根目录 `handoff.md`，不归这份管。这份只写：链路结构、已经验过的、没验的、坑在哪、下一步。
 
-最后更新：2026-12-19（BIAO 相机链路与串口遥测实测通过；画面偏暗定位为默认曝光过低；修代理拦截与侧车重连；BIAO 适配已提交上游）。
+最后更新：2026-12-20（靶灯实机验证通过：检测/画面/yaw/WS 全链路正常；修 yaw 话题、标注发布、JPEG 预览降负载与前端状态判定）。
 
 ---
 
@@ -118,11 +118,37 @@ mortar_vision_node                            tools/vision_ros_source.py
 - `TelemetryFast` 样例 `mode=0 fault=1`（遥控器离线）、`online_mask=31`、`homed_mask=16`、`safety_flags=0`、滑块 2.84/3.30 mm，与文本 `Dart` 行一致；RS485 拉力 `raw=18`、`n` 递增、`age=5~13 ms`。
 - 灌 90 帧 `state=1` 扫角 -0.4~+0.4 rad：`0x12` 回读 yaw 0.364~0.400 跟随、`flags=0x07`（online+ever_seen+has_target）、`age=10~30 ms`、`rx_ok` 递增、`rx_invalid=0`、`rx_crc_errors=0`；灌 `state=0` 变 `flags=0x03`；停发约 204 ms 后 `online=false`。`Dart vis` 文本行同步变化。
 
+### 3.6 靶灯实机验证（2026-12-20，`exposure=4000` 默认值）
+
+靶子已安装并点亮，BIAO 节点 + DartStudio 后端实跑（`serial.enable=false`、`debug.display_mode=none`）：
+
+| 项 | 结果 |
+|---|---|
+| 检测 | `detected=true`、`/target_detected` 连续 true，节点状态日志 `检测:✓ 目标:(485,950)r89`、FPS 15~17 |
+| yaw / 方向 | `/camera/target_point` → `yaw_rad≈0.0528`（3.03°），`direction=1 左侧`，`yaw_age_ms` 3~85 ms |
+| 相机画面 | 绿靶灯清晰（画面背景仍很暗，仅 LED 可见）；修复后带标注：绿色十字线（Config −0.0215 rad / Slider）、黄色目标圈、`Target: 0.053 rad (3.026 deg) [KF]`、FPS 文本 |
+| `/api/vision/frame` | HTTP 200 `image/jpeg`，960×720，约 22 KB |
+| `/api/vision/stream.mjpg` | multipart 推流正常（3 s 内 17 帧） |
+| WS `vision_biao` | `connected=true, detected=true, has_target=true, online=true, tx_available=false, yaw_rad=0.0528, direction=1 "左侧", frame_age_ms≈200` |
+| 后端 CPU | 改 JPEG 预览话题后从 ~108%（占满一核）降到 ~14–23%（单核口径） |
+| 单测 | `test_protocol.py` + `test_sessions.py` 13 项仍全过 |
+
+本次修的问题（均已提交/在工作区）：
+
+1. **sidecar yaw 订阅错话题**：原来订 `/tx/target_position`（节点里只有旧的未使用 publisher），实际发布 yaw 的是 `/camera/target_point`（launch remap，`point.x=yaw_target_base` rad）。已同时订 `/camera/target_point`、`/target_point`、`/tx/target_position`。
+2. **`debug_image` 不带标注**：节点原来在绘制前 `frame.clone()` 成 `display_frame` 再发布，画面没有十字线/目标圈/文字。已把 clone 挪到绘制完成后发布处。
+3. **`target_detected_` 从未赋值**：导致 `[STATUS]` 日志总显示 `检测:✗`、监控面板目标灯常灭。已在 `detectGreenTarget` 后加 `target_detected_ = detected;`。
+4. **节点新增 `/camera/debug_image_jpeg`（`CompressedImage`）**：限频 150 ms（约 6.7 fps）、长边 960、JPEG 质量 75，绘制标注后的画面直接编码发布。sidecar 优先订它（`/camera/debug_image_jpeg`、`/debug_image_jpeg`），3 s 内收不到 JPEG 才退回原始 `/camera/debug_image` 自编码（兼容未更新的节点）。
+5. **`vision_biao` 消息 type 被覆盖**：`{"type":"vision_biao", **msg}` 里 `msg` 的 `type:"vision_status"` 覆盖了前者，前端收不到。已改为 `**msg` 在前、`"type":"vision_biao"` 在后。
+6. **前端判定改为按 `detected`**：`serial.enable=false` 时 `/tx/target_state` 不会有消息（`tx_available=false`），原来 `has_target` 只看 `tx_state` 会一直"无目标"。现在 `has_target = tx_state==1 or detected`，胶囊/HUD 以 `detected` 为准，`TX 串口未启用` 时 HUD 明示。
+
 ## 4. 没验的 / 待确认
 
-1. **曝光/增益最终值**：已确认默认 4000/gain 0 过暗是曝光值所致（50000/gain 10 正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。
+1. **曝光/增益最终值**：已确认默认 4000/gain 0 下环境很暗但绿靶灯清晰可检测（50000/gain 10 背景正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。
 2. **浏览器页面没实际打开**：相机面板、VIS 胶囊配色、孪生折叠效果只测了 HTTP/JSON 口径，未目视确认布局。
-3. **`/tx/target_position` 未收到推送**：BIAO 节点只在检测到目标（或卡尔曼预测）且 `serial.enable` 打开时才走发送分支……注意：`sendMissilePacket` 里的 `tx_state_pub_` 只在 `serial_fd_>=0` 时发布，因此 **`serial.enable: false` 时 `/tx/target_state` 不会有消息**；`/tx/target_position` 由 `publishTargetPoint` 发布、不受串口影响。DartStudio 的 `vision_biao.online` 依赖 `yaw_age`，即 `/tx/target_position`；现场台架需确认目标被检测到时 `online` 正常。
+3. **`/tx/target_state` 只在串口打开时发布**：`sendMissilePacket` 里的 `tx_state_pub_` 仅在 `serial_fd_>=0` 时发出，因此 `serial.enable: false` 时 `tx_available=false`、`tx_state` 恒 0；`has_target` 由 `detected` 兜底，HUD 会显示 `TX 串口未启用`。串口启用后是否 `tx_state=1`/方向一致还没复测（BIAO 节点和 bridge_agent 同时抢 `/dev/ttyACM0` 的冲突见坑 5）。
+4. **画面背景偏暗**：靶灯可见并可检测，但环境背景几乎全黑（exposure=4000）。要看清环境可调大曝光，注意别让 LED 过曝扩大轮廓。
+5. **浏览器页面目视确认**：相机面板内 MJPEG 推流、`vision_biao` 驱动 HUD 已通过 HTTP/WS 验证，但尚未在浏览器里目视确认布局。
 4. **Bad CRC 的 Studio 口径未复测**：`rx_crc_errors` 首读就是 298，来源没解释（可能是启动期 CDC 噪声）。要在该计数器口径下单独灌坏帧，确认它真的递增。
 5. **按键路径未验**：`p` / `e` / `s` 只在 `sys.stdin.isatty()` 时可用；重定向或后台运行读不到键。台架按这些键必须前台手按。
 6. **板上镜像版本**：固件 5k 视觉源码已在仓库 `c6f1689`（200 ms 离线、`inv` 语义已对照）；板子当前镜像是否与该提交一致待确认。

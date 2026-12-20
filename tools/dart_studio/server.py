@@ -330,21 +330,26 @@ class StudioEngine:
         self._last_vision_bcast = now
         msg = await self.vision_status_message()
         snap = self.vision.snapshot()
+        topics = msg.get("topics") or {}
         has_frame = snap["frame_age_ms"] is not None and snap["frame_age_ms"] <= 1500
-        has_tx = snap["yaw_age_ms"] is not None and snap["yaw_age_ms"] <= 1500
-        if not has_frame and not has_tx and not msg.get("connected"):
+        has_yaw = snap["yaw_age_ms"] is not None and snap["yaw_age_ms"] <= 1500
+        detected = bool(snap["detected"])
+        tx_available = topics.get("tx/target_state", 0) > 0
+        has_target = bool(msg["tx_state"] == 1 or detected)
+        if not has_frame and not has_yaw and not msg.get("connected"):
             return
-        # 与固件 0x12 视觉遥测同构，前端复用同一套显示
-        direction = 0 if msg["tx_state"] == 0 else (1 if msg["yaw_rad"] > 0 else 2)
+        # 方向：BIAO 约定 yaw>0 目标在左(1)、yaw<0 在右(2)、无目标为 0；无目标时未发布 yaw
+        direction = (1 if snap["yaw_rad"] > 0 else 2) if (has_target and has_yaw) else 0
         await self.broadcast({
-            "type": "vision_biao",
             **msg,
+            "type": "vision_biao",
             "vision_ts_ms": int(now * 1000) & 0xFFFFFFFF,
             "age_ms": snap["yaw_age_ms"] if snap["yaw_age_ms"] is not None else 65535,
             "direction": direction,
             "direction_name": VISION_DIRECTION_NAMES.get(direction, str(direction)),
-            "has_target": msg["tx_state"] == 1,
-            "online": has_tx,
+            "has_target": has_target,
+            "tx_available": tx_available,
+            "online": bool(has_frame or has_yaw or msg.get("connected")),
         })
 
     async def _dispatch_studio(self, sf: StudioFrame) -> None:

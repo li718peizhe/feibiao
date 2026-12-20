@@ -31,6 +31,7 @@ class VisionSnapshot:
         self._state: int = 0
         self._yaw_rad: float = 0.0
         self._yaw_at: float = 0.0
+        self._direction: Optional[int] = None
         self._detected: bool = False
         self._coords: Optional[list] = None
         self._status: dict = {"connected": False, "topic_count": 0, "topics": {}, "error": ""}
@@ -67,6 +68,10 @@ class VisionSnapshot:
             self._yaw_rad = float(yaw_rad)
             self._yaw_at = time.monotonic()
 
+    def set_direction(self, direction: Optional[int]) -> None:
+        with self._lock:
+            self._direction = direction
+
     def set_detected(self, detected: bool) -> None:
         with self._lock:
             self._detected = bool(detected)
@@ -97,6 +102,7 @@ class VisionSnapshot:
                 "tx_state": self._state,
                 "yaw_rad": self._yaw_rad,
                 "yaw_age_ms": None if yaw_age is None else int(yaw_age * 1000),
+                "direction": self._direction,
                 "detected": self._detected,
                 "coords": self._coords,
                 "status": dict(self._status),
@@ -189,6 +195,10 @@ class RosVisionSource:
             snap.set_tx_position(msg.point.x)
             snap.mark_topic("camera/target_point")
 
+        def on_direction(msg: UInt8) -> None:
+            snap.set_direction(None if msg.data == 255 else int(msg.data))
+            snap.mark_topic("tx/target_direction")
+
         def on_detected(msg: Bool) -> None:
             snap.set_detected(msg.data)
             snap.mark_topic("target_detected")
@@ -212,6 +222,7 @@ class RosVisionSource:
             raw_sub_added = False
             raw_topics = ("/camera/debug_image", "/debug_image")
             node.create_subscription(UInt8, "/tx/target_state", on_state, 10)
+            node.create_subscription(UInt8, "/tx/target_direction", on_direction, 10)
             # BIAO 节点实际发布目标 yaw 的话题（launch 中 target_point -> camera/target_point，point.x = yaw_target_base rad）；
             # /tx/target_position 仅在旧调试路径保留，这里两个都订阅以防 remap 变化
             node.create_subscription(PointStamped, "/camera/target_point", on_position, 10)

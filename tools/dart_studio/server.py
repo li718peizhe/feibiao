@@ -327,7 +327,8 @@ class StudioEngine:
         return {"type": "vision_status", "available": True, **snap["status"],
                 "frame_age_ms": snap["frame_age_ms"], "frame_seq": snap["frame_seq"],
                 "tx_state": snap["tx_state"], "yaw_rad": snap["yaw_rad"],
-                "yaw_age_ms": snap["yaw_age_ms"], "detected": snap["detected"]}
+                "yaw_age_ms": snap["yaw_age_ms"], "detected": snap["detected"],
+                "direction": snap.get("direction")}
 
     async def _poll_vision(self, now: float) -> None:
         """把 BIAO 视觉源的 ROS 话题低频转成 Studio 遥测消息，供前端复用。"""
@@ -344,8 +345,12 @@ class StudioEngine:
         has_target = bool(msg["tx_state"] == 1 or detected)
         if not has_frame and not has_yaw and not msg.get("connected"):
             return
-        # 方向：BIAO 约定 yaw>0 目标在左(1)、yaw<0 在右(2)、无目标为 0；无目标时未发布 yaw
-        direction = (1 if snap["yaw_rad"] > 0 else 2) if (has_target and has_yaw) else 0
+        # 方向：优先用 BIAO 实际发送的 direction（/tx/target_direction，含稳定正对=0）；
+        # 旧版节点无该话题时退回按 yaw 符号估算（yaw>0 左 1、yaw<0 右 2）
+        if has_target and snap.get("direction") in (0, 1, 2):
+            direction = int(snap["direction"])
+        else:
+            direction = (1 if snap["yaw_rad"] > 0 else 2) if (has_target and has_yaw) else 0
         await self.broadcast({
             **msg,
             "type": "vision_biao",

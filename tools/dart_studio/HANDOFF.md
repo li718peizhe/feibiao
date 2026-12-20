@@ -172,6 +172,11 @@ mortar_vision_node                            tools/vision_ros_source.py
   2. 现场重标 `orientation_yaw`（当前 -0.0215 rad = -1.23°，绿色竖线对准炮筒正前方，改 `camera_calibration.yaml` 后重启节点）。
 - 台架顺序（电控主导）：确认相机随转 + 重标 + hold=0.0026 → 烧 5m（`VisionYawGain=0` 安全）→ `fake_vision.py` 标定 `VisionYawGain`（`gain=-ΔP/ΔV`，旧几何参考约 ±949.5）→ 真实 BIAO 联调（先不带镖、小增益、人员避开；当前靶偏左 3.03°）→ 回写 `dart_params.hpp` 默认值重建烧录。
 
+### 3.9 16 m 固定靶基线（2026-12-20，未物理对中）
+
+详见 `baseline_16m_20261220.md`：12 s 采样 143 点，检测 141/143，yaw 均值 **+0.111°**、std 0.0005°、峰峰 0.0025°；`[TX]` 全部 `state=1 dir=正对`；固件 `0x12`：`online=true, has_target=true, direction=0, yaw_deg≈0.111, age 0~40ms, rx_invalid=0, rx_crc_errors=0, flags=7`。
+本次同时给 BIAO 增加 `/tx/target_direction`（0 正对/1 左/2 右/255 无目标），DartStudio sidecar 优先用它，修复了 `vision_biao` 按 yaw 符号估方向与固件 `direction=0` 不一致的问题（HUD 曾显示 左侧 而固件是 正对）。
+
 ## 4. 没验的 / 待确认
 
 1. **相机是否随 yaw 转（最高优先，现场实物确认）**：转发射架时画面必须跟着转；若相机固定底座，BIAO 的 `yaw` 含义不适用于 5m 增量步进，需改绝对位置方案。

@@ -1,0 +1,9 @@
+    ?    Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=18ms ok=12109 inv=0
+  2.064  Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=58ms ok=12130 inv=0
+  3.364  Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=38ms ok=12152 inv=0
+  4.660  Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=18ms ok=12174 inv=0
+  5.960  Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=8ms ok=12196 inv=0
+  7.263  Dart vis on=1 st=1 yaw=0.0020(0.10deg) dir=0 dist=0 toff=0 age=48ms ok=12217 inv=0
+  8.564  Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=48ms ok=12239 inv=0
+    ?    Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=18ms ok=12261 inv=0
+ 11.162  Dart vis on=1 st=1 yaw=0.0019(0.10deg) dir=0 dist=0 toff=0 age=48ms ok=12282 inv=0

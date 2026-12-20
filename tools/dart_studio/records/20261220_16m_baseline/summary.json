@@ -1,0 +1,78 @@
+{
+  "window_s": 12.0,
+  "ros_target_point_n": 198,
+  "ros_detected_true": 194,
+  "ros_detected_total": 198,
+  "yaw_mean_rad": 0.00194,
+  "yaw_mean_deg": 0.1111,
+  "yaw_std_deg": 0.0005,
+  "yaw_p2p_deg": 0.0027,
+  "yaw_min_deg": 0.1097,
+  "yaw_max_deg": 0.1124,
+  "tx_log_lines": 22,
+  "tx_dirs": {
+    "正对": 22
+  },
+  "telemetry_vision_n": 198,
+  "firmware_dart_vis_n": 9,
+  "vision_biao_samples": [
+    {
+      "connected": true,
+      "detected": true,
+      "has_target": true,
+      "online": true,
+      "tx_available": true,
+      "tx_state": 1,
+      "yaw_rad": 0.0019458485305394735,
+      "yaw_age_ms": 59,
+      "direction": 0,
+      "direction_name": "正对",
+      "frame_age_ms": 41,
+      "t_rel": 0.1052
+    },
+    {
+      "connected": true,
+      "detected": true,
+      "has_target": true,
+      "online": true,
+      "tx_available": true,
+      "tx_state": 1,
+      "yaw_rad": 0.0019402199005577395,
+      "yaw_age_ms": 45,
+      "direction": 0,
+      "direction_name": "正对",
+      "frame_age_ms": 96,
+      "t_rel": 0.1604
+    }
+  ],
+  "telemetry_vision_first": {
+    "yaw_rad": 0.001940219895914197,
+    "yaw_deg": 0.11116641136319537,
+    "direction": 0,
+    "direction_name": "正对",
+    "age_ms": 0,
+    "rx_ok": 12099,
+    "rx_invalid": 0,
+    "rx_crc_errors": 0,
+    "flags": 7,
+    "state": 1,
+    "online": true,
+    "has_target": true,
+    "t_rel": 0.1271
+  },
+  "telemetry_vision_last": {
+    "yaw_rad": 0.0019419018644839525,
+    "yaw_deg": 0.11126278106351602,
+    "direction": 0,
+    "direction_name": "正对",
+    "age_ms": 0,
+    "rx_ok": 12296,
+    "rx_invalid": 0,
+    "rx_crc_errors": 0,
+    "flags": 7,
+    "state": 1,
+    "online": true,
+    "has_target": true,
+    "t_rel": 11.9821
+  }
+}

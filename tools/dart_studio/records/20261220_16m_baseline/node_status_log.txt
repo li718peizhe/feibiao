@@ -1,0 +1,12 @@
+[mortar_vision_node-1] [INFO] [1797770461.266015297] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:116.3/1.0s(已稳定) | 卡尔曼:✓ | FPS:14.0 | 串口:✓ | 录制:✗ | 目标:(1328,950)r60
+[mortar_vision_node-1] [INFO] [1797770462.293171941] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:117.3/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,950)r60
+[mortar_vision_node-1] [INFO] [1797770463.309747148] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:118.4/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,950)r60
+[mortar_vision_node-1] [INFO] [1797770464.334087850] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:119.4/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,950)r60
+[mortar_vision_node-1] [INFO] [1797770465.352319271] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:120.4/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,949)r60
+[mortar_vision_node-1] [INFO] [1797770466.413360272] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:121.5/1.0s(已稳定) | 卡尔曼:✓ | FPS:18.0 | 串口:✓ | 录制:✗ | 目标:(1327,950)r61
+[mortar_vision_node-1] [INFO] [1797770467.443100639] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:122.5/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1328,950)r60
+[mortar_vision_node-1] [INFO] [1797770468.495807525] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:123.5/1.0s(已稳定) | 卡尔曼:✓ | FPS:18.0 | 串口:✓ | 录制:✗ | 目标:(1327,950)r61
+[mortar_vision_node-1] [INFO] [1797770469.523806719] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:124.6/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,950)r60
+[mortar_vision_node-1] [INFO] [1797770470.542846963] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:125.6/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,949)r60
+[mortar_vision_node-1] [INFO] [1797770471.578370772] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:126.6/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1327,949)r60
+[mortar_vision_node-1] [INFO] [1797770472.614313787] [mortar_vision_node]: [STATUS] 检测:✓ | yaw:无效 | 方向:正对 | 正对计时:127.7/1.0s(已稳定) | 卡尔曼:✓ | FPS:17.0 | 串口:✓ | 录制:✗ | 目标:(1328,949)r60

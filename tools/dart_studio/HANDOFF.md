@@ -2,7 +2,7 @@
 
 写给接手视觉和上位机这条线的人或 AI。固件与机构那条线的交接在仓库根目录 `handoff.md`，不归这份管。这份只写：链路结构、已经验过的、没验的、坑在哪、下一步。
 
-最后更新：2026-12-20（靶灯实机验证通过：检测/画面/yaw/WS 全链路正常；修 yaw 话题、标注发布、JPEG 预览降负载与前端状态判定）。
+最后更新：2026-12-20（5m 增量闭环对齐：BIAO `alignment_hold_threshold_rad` 收到 0.0026 rad；确认相机随炮筒转是 5m 前提）。
 
 ---
 
@@ -161,16 +161,29 @@ mortar_vision_node                            tools/vision_ros_source.py
 - 坑：`sp_vision25-debug` 的 `auto_aim_debug_mpc` 及其 watchdog 会抢占 `/dev/ttyACM0`，联调前必须停掉（`run_auto_aim_debug_mpc_watchdog.sh` 会自动重启，需连 watchdog 一起停）。
 - 已知缺口：`bridge_agent --vision-pty` 目前只把视觉帧写入串口、把串口 RX 转发给 WebSocket，**不回写到 PTY**，所以 BIAO 收不到 C 板的 0x5A 反馈（开环控制不依赖，影响仅 `/rx/*` 话题为空）。
 
+### 3.8 5m 增量闭环对齐结论（2026-12-20，电控↔视觉）
+
+- 5m 固件（视觉 yaw 增量闭环瞄准）**不改代码**；前提是**相机随 yaw 平台/炮筒一起转**（BIAO 的 `yaw` 是相对当前炮筒正前方的绝对偏差，不是两帧差分）。若相机固定在底座不转，`yaw` 恒定，5m 增量步进会把目标一路推到软限位——此前提下**不得设非 0 `VisionYawGain`**。
+- 固件到位判据：`direction==0 && |avg yaw| ≤ 0.15°`（仅 `direction==0` 但 `|yaw|>0.15°` 会继续精调）。
+- 视觉侧已改：`BIAO/config/detection_params.yaml` 的 `alignment_hold_threshold_rad` 从 `0.0045`（0.258°）收为 **`0.0026` rad（0.149°）**（`alignment_threshold_rad=0.002` 0.115° 不变，`alignment_stable_duration=1.0 s` 不变），重启节点已加载确认（`ros2 param get` 返回 0.0026）。改后 `direction==0 ⇒ |yaw| ≤ 0.149°`，与固件 0.15° 判据一致，不会出现 direction=0 仍被固件继续修正的滞环。
+- 已验证兼容：BIAO 在 `direction=0` 时仍持续发 `state=1` 帧（固件按 `rx_ok` 新帧采样，不依赖停发）；`t_offset=0` 是配置值（固件延迟 `Clamp(t_offset+50,100,400)` → 当前 100 ms）；`yaw>0→direction=1(左)`、`yaw<0→direction=2(右)` 与固件 `dir_sign_mismatch` 一致；噪声 std 0.0046° / 峰峰 0.033° 远小于阈值。
+- 现场待办（视觉/机械）：
+  1. 转发射架确认画面跟着转（最高优先，决定 5m 是否可用）；
+  2. 现场重标 `orientation_yaw`（当前 -0.0215 rad = -1.23°，绿色竖线对准炮筒正前方，改 `camera_calibration.yaml` 后重启节点）。
+- 台架顺序（电控主导）：确认相机随转 + 重标 + hold=0.0026 → 烧 5m（`VisionYawGain=0` 安全）→ `fake_vision.py` 标定 `VisionYawGain`（`gain=-ΔP/ΔV`，旧几何参考约 ±949.5）→ 真实 BIAO 联调（先不带镖、小增益、人员避开；当前靶偏左 3.03°）→ 回写 `dart_params.hpp` 默认值重建烧录。
+
 ## 4. 没验的 / 待确认
 
-1. **曝光/增益最终值**：已确认默认 4000/gain 0 下环境很暗但绿靶灯清晰可检测（50000/gain 10 背景正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。
-2. **浏览器页面没实际打开**：相机面板、VIS 胶囊配色、孪生折叠效果只测了 HTTP/JSON 口径，未目视确认布局。
-3. **`/tx/target_state` 只在串口打开时发布**：`sendMissilePacket` 里的 `tx_state_pub_` 仅在 `serial_fd_>=0` 时发出，因此 `serial.enable: false` 时 `tx_available=false`、`tx_state` 恒 0；`has_target` 由 `detected` 兜底，HUD 会显示 `TX 串口未启用`。串口启用后是否 `tx_state=1`/方向一致还没复测（BIAO 节点和 bridge_agent 同时抢 `/dev/ttyACM0` 的冲突见坑 5）。
-4. **画面背景偏暗**：靶灯可见并可检测，但环境背景几乎全黑（exposure=4000）。要看清环境可调大曝光，注意别让 LED 过曝扩大轮廓。
-5. **浏览器页面目视确认**：相机面板内 MJPEG 推流、`vision_biao` 驱动 HUD 已通过 HTTP/WS 验证，但尚未在浏览器里目视确认布局。
-4. **Bad CRC 的 Studio 口径未复测**：`rx_crc_errors` 首读就是 298，来源没解释（可能是启动期 CDC 噪声）。要在该计数器口径下单独灌坏帧，确认它真的递增。
-5. **按键路径未验**：`p` / `e` / `s` 只在 `sys.stdin.isatty()` 时可用；重定向或后台运行读不到键。台架按这些键必须前台手按。
-6. **板上镜像版本**：固件 5k 视觉源码已在仓库 `c6f1689`（200 ms 离线、`inv` 语义已对照）；板子当前镜像是否与该提交一致待确认。
+1. **相机是否随 yaw 转（最高优先，现场实物确认）**：转发射架时画面必须跟着转；若相机固定底座，BIAO 的 `yaw` 含义不适用于 5m 增量步进，需改绝对位置方案。
+2. **`orientation_yaw` 重新标定**：当前 -0.0215 rad（-1.23°），必须现场用绿色竖线对准炮筒正前方重标，否则 `direction==0` 时炮筒实际偏约 1.2°。
+3. **曝光/增益最终值**：默认 4000/gain 0 下环境很暗但绿靶灯清晰可检测（50000/gain 10 背景正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。
+4. **浏览器页面目视确认**：相机面板、VIS 胶囊配色、孪生折叠布局只测了 HTTP/WS 口径，未目视确认。
+5. **`/tx/target_state` 只在串口打开时发布**：`serial.enable: false` 时 `tx_available=false`、`tx_state` 恒 0；`has_target` 由 `detected` 兜底。串口启用后 5k 线上已验证 `Dart vis`/0x12 一致（见 3.7）。
+6. **25 m 亮度/HSV/曝光**：几何与 `min_area=440` 余量够（估算 r≈57 px），但实际检测需现场调曝光确认。
+7. **Bad CRC 的 Studio 口径未复测**：`rx_crc_errors` 首读就是 298，来源没解释（可能是启动期 CDC 噪声）。要在该计数器口径下单独灌坏帧，确认它真的递增。
+8. **按键路径未验**：`p` / `e` / `s` 只在 `sys.stdin.isatty()` 时可用；重定向或后台运行读不到键。台架按这些键必须前台手按。
+9. **板上镜像版本**：固件 5k 视觉源码已在仓库 `c6f1689`；5m 增量闭环代码已实现待烧录，板子当前镜像对应关系待确认。
+10. **bridge 不回写 0x5A**：BIAO `/rx/*` 话题为空；5m 开环步进不依赖；若 v2.0 闭环/诊断需要再给 bridge 加回写。
 
 ## 5. 坑
 

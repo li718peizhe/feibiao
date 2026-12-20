@@ -2,7 +2,7 @@
 
 写给接手视觉和上位机这条线的人或 AI。固件与机构那条线的交接在仓库根目录 `handoff.md`，不归这份管。这份只写：链路结构、已经验过的、没验的、坑在哪、下一步。
 
-最后更新：2026-12-20（5m 增量闭环对齐：BIAO `alignment_hold_threshold_rad` 收到 0.0026 rad；确认相机随炮筒转是 5m 前提）。
+最后更新：2026-12-20（5m 增量闭环对齐：BIAO `alignment_hold_threshold_rad` 收到 0.0026 rad；确认相机随炮筒转是 5m 前提；镜像 68fee8c 验证默认 gain=945 + ±0.64° 再捕获台架）。
 
 ---
 
@@ -13,6 +13,7 @@
 | 上游 `li718peizhe/feibiao` main | `c6f1689`（固件 5d–5k checkpoint，含 `vision_frame.*`）+ 本次提交（BIAO 相机接入、代理与侧车重连修复） |
 | 小电脑 `~/feibiao` | 已同步到 `c6f1689` 及本次提交；`BIAO/` 用 `.git/info/exclude` 排除，不随仓库走 |
 | BIAO 相机画面接入 DartStudio | **已实现并出帧**；默认 exposure=4000/gain=0 画面极暗（均值 16），50000/gain 10 均值 147 正常，现场待把曝光/增益写入 yaml |
+| 5m 固件镜像 | 板子已刷 **68fee8c**（2026-12-20 晚重刷重启）；在线调参读出 `kVisionYawGain` **default=945.0 / cur=945.0**，`kVisionAimTolerance`=0.002618 rad；`param_schema_hash=2350189297` |
 | 未提交改动 | 无（BIAO 适配 4 改 + 4 新、代理修复、侧车重连修复均已提交） |
 
 ---
@@ -190,17 +191,27 @@ mortar_vision_node                            tools/vision_ros_source.py
 - 符号矛盾帧（yaw=+3.44° dir=2）：`flags=15, dir_sign_mismatch=true`，yaw_target/yaw_pos 不变、fault=0；注意 2° 死区（|yaw|≤2° 不判矛盾）。
 - 详见 `records/20261220_16m_baseline/gain_convergence_tests.md`。当前 RAM gain=945。
 
+### 3.12 5m 再捕获台架（2026-12-20，镜像 68fee8c，default gain=945）
+
+- 重刷后板子重新枚举为 `/dev/ttyACM1`，bridge_agent 改用稳定路径 `/dev/serial/by-id/usb-QDU-Future_MainCtrl_...-if00`（原 `--port /dev/ttyACM0` 会挂在已删除的旧 fd 上刷 EIO）；BIAO 节点同步重启。
+- 镜像确认：在线调参 `kVisionYawGain default=945.0 cur=945.0`（id45）、`kVisionAimTolerance=0.002618 rad`（id46）、`param_schema_hash=2350189297`、38 参。
+- **±0.64° 单步再捕获**（PTY 注入，50 Hz）：正向 `+0.011173 rad dir=1` 0.45 s → 一步 **ΔP=+10.5585 rad**（=945×0.011173），`到位 yaw=0.00deg`；反向 `-0.011173 rad dir=2` → 一步 **ΔP=-10.5585 rad**，`到位 yaw=0.00deg`；均 `fault=0`、`inv=0 crc=0`。
+- **持续 +0.64° 3 步上限**：3 步每步 +10.5585 rad、间隔约 1.32 s，累计 31.68 rad 后日志 **`视觉瞄准: 停止 yaw=0.63deg`**，`yaw_pos` 保持不动，`fault=0`。
+- **`停止`（give_up）复位条件**：对齐帧、目标丢失 1 s/3 s、再次 ±0.64° 注入、真实 BIAO 持续 -1.89° 都不能让它重新瞄准；**遥控器左拨杆（瞄准组）往下再往上拨一次**（mode 保持 1）即复位，固件立刻按真实 BIAO `yaw=-1.89° dir=2` 一步把 `yaw_target` 31.484 → 0.247，回到靶心保持（真实 `yaw≈0.00° dir=0 flags=7`）。
+- 观察：真实 BIAO 在靶偏中心约 550 px（-1.89°）时检测间歇 ✗（4~13 fps 波动、0x12 短暂 `flags=2`）；回到中心附近稳定 12.7 fps/`flags=7`。靶距离 16 m。
+- 详见 `records/20261220_16m_baseline/reacquire_0p64_bench.md` 及同目录 `inject_*.json`（原始轨迹）。
+
 ## 4. 没验的 / 待确认
 
-1. **相机是否随 yaw 转（最高优先，现场实物确认）**：转发射架时画面必须跟着转；若相机固定底座，BIAO 的 `yaw` 含义不适用于 5m 增量步进，需改绝对位置方案。
-2. **`orientation_yaw` 重新标定**：当前 -0.0215 rad（-1.23°），必须现场用绿色竖线对准炮筒正前方重标，否则 `direction==0` 时炮筒实际偏约 1.2°。
+1. **相机是否随 yaw 转**：台架已间接证实（yaw 走 3×0.64° 后真实靶像右移 556 px ≈ 1.92°，回程后又回中心），现场仍建议实物确认一次。
+2. **`orientation_yaw` 重新标定**：当前 -0.0215 rad（-1.23°），必须现场用绿色竖线对准炮筒正前方重标，否则 `direction==0` 时炮筒实际偏约 1.2°；需补一次沿炮筒/激光对绿线（或实打一发）确认绿线即炮筒正前方。
 3. **曝光/增益最终值**：默认 4000/gain 0 下环境很暗但绿靶灯清晰可检测（50000/gain 10 背景正常），现场按实际光线把 `BIAO/config/system_config.yaml` 的 `camera.exposure` / `gain` 定下来后重启节点。
 4. **浏览器页面目视确认**：相机面板、VIS 胶囊配色、孪生折叠布局只测了 HTTP/WS 口径，未目视确认。
 5. **`/tx/target_state` 只在串口打开时发布**：`serial.enable: false` 时 `tx_available=false`、`tx_state` 恒 0；`has_target` 由 `detected` 兜底。串口启用后 5k 线上已验证 `Dart vis`/0x12 一致（见 3.7）。
 6. **25 m 亮度/HSV/曝光**：几何与 `min_area=440` 余量够（估算 r≈57 px），但实际检测需现场调曝光确认。
 7. **Bad CRC 的 Studio 口径未复测**：`rx_crc_errors` 首读就是 298，来源没解释（可能是启动期 CDC 噪声）。要在该计数器口径下单独灌坏帧，确认它真的递增。
 8. **按键路径未验**：`p` / `e` / `s` 只在 `sys.stdin.isatty()` 时可用；重定向或后台运行读不到键。台架按这些键必须前台手按。
-9. **板上镜像版本**：固件 5k 视觉源码已在仓库 `c6f1689`；5m 增量闭环代码已实现待烧录，板子当前镜像对应关系待确认。
+9. **板上镜像版本**：已确认为 **5m 68fee8c**（重刷后重启，`kVisionYawGain` default=945.0 生效，见 3.12）；5k/5j 实车验收（四发半自动、蜂鸣器、`fail_step`）仍待做；坏 CRC 帧直测仍未做（bridge 会先过滤，5k 台架已覆盖）。
 10. **bridge 不回写 0x5A**：BIAO `/rx/*` 话题为空；5m 开环步进不依赖；若 v2.0 闭环/诊断需要再给 bridge 加回写。
 
 ## 5. 坑
@@ -212,6 +223,8 @@ mortar_vision_node                            tools/vision_ros_source.py
 5. **一个串口只能一个进程独占**：桥接启动后别再用 `cat /dev/ttyACM0` 或 DartStudio 直连串口；多进程抢 CDC 会互相把对方读空。BIAO 节点开 `serial.enable: true` 时也独占 `/dev/ttyACM0`，与桥接冲突，二选一。
 6. **BIAO 节点改参数需重启**：`camera.exposure` / `gain` / HSV 等只在构造时读入，`ros2 param set` 无效。改 `BIAO/config/*.yaml` 后重启进程。
 7. **BIAO 节点重启**：SIGTERM 后日志打印“安全关闭完成”但进程可能不退出（卡在 SDK 线程），需要再 SIGKILL；启动新实例前确认旧进程已退。另外原图像订阅用的 `BEST_EFFORT` 在发布端重启后偶发收不到帧（`target_detected` 正常、`debug_image` 不再涨），改 `RELIABLE` 后连续 6 次重启均恢复；若再现先重启 DartStudio 恢复。
+8. **刷机/复位后串口会重新枚举**：C 板重刷后 `/dev/ttyACM0` 变 `/dev/ttyACM1`，旧 bridge 仍挂在已删除 fd 上不断 `Input/output error`；`bridge_agent.py --port` 改用 `/dev/serial/by-id/usb-QDU-Future_MainCtrl_QDU-Future-MainCtrl-3F0055000A50485939373620-if00`，重刷后需重启 bridge + BIAO 节点（旧 PTY 失效）。
+9. **固件 `视觉瞄准: 停止`（3 步 give_up）只能靠瞄准组开关复位**：对齐帧/丢目标/继续注入都不能让它重新步进，必须左拨杆（瞄准组）下→上拨一次；复位后固件会按当前真实 BIAO yaw 立即走一步（大偏置时是一步到位的大行程，注意软限位 ±20.6875 rev）。
 
 ## 6. 台架复现
 

@@ -29,7 +29,7 @@
       probe.onerror = () => {
         const panel = this.img.closest(".twin-panel") || this.img.parentElement;
         if (panel) panel.classList.add("twin-unavailable");
-        this._setVisible(false, "本机未安装 MuJoCo / simulation，3D 孪生已禁用（相机画面不受影响）");
+        this._setStreamVisible(false, "本机未安装 MuJoCo / simulation，3D 孪生已禁用（相机画面不受影响）");
       };
       probe.src = `/api/twin/frame?t=${Date.now()}`;
     }

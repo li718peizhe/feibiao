@@ -1,0 +1,434 @@
+[21:54:35] monitor start, duration 180s
+[21:54:35] conn: {'type': 'conn', 'connected': True, 'state': 'connected', 'mode': 'bridge:ws://127.0.0.1:8766'}
+[21:54:35] mode: None -> 2  (yaw_target=0.2446, yaw_pos=0.2446, rc_switches=2)
+[21:54:35] fault: None -> 0  (yaw_target=0.2446, yaw_pos=0.2446, rc_switches=2)
+[21:54:36] FW: Dart mode=2 fault=无故障 darts=4 home=1 latch=1
+[21:54:36] FW: Dart step=空闲
+[21:54:36] EVENT step=空闲 darts=4 shot=0 pitch_mm=0 tx_drops=0 crc_err=0
+[21:54:36] darts: None -> 4
+[21:54:36] shot_number: None -> 0
+[21:54:36] state mode=2 fault=0 step=空闲 darts=4 shot=0 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:54:37] EVENT step=空闲 darts=4 shot=0 pitch_mm=0 tx_drops=0 crc_err=0
+[21:54:37] state mode=2 fault=0 step=空闲 darts=4 shot=0 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:54:38] EVENT step=空闲 darts=4 shot=0 pitch_mm=0 tx_drops=0 crc_err=0
+[21:54:38] state mode=2 fault=0 step=空闲 darts=4 shot=0 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:54:39] EVENT step=空闲 darts=4 shot=0 pitch_mm=0 tx_drops=0 crc_err=0
+[21:54:39] state mode=2 fault=0 step=空闲 darts=4 shot=0 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:54:40] EVENT step=空闲 darts=4 shot=0 pitch_mm=0 tx_drops=0 crc_err=0
+[21:54:40] state mode=2 fault=0 step=空闲 darts=4 shot=0 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:54:41] FW: Dart step=发射：吸着的镖摆开
+[21:54:41] EVENT step=发射：吸着的镖� darts=4 shot=0 pitch_mm=0 tx_drops=0 crc_err=0
+[21:54:41] state mode=2 fault=0 step=发射：吸着的镖� darts=4 shot=0 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:54:42] EVENT step=发射：解锁 darts=4 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:42] shot_number: 0 -> 1
+[21:54:42] state mode=2 fault=0 step=发射：解锁 darts=4 shot=1 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.02 flags=7 age=100
+[21:54:42] FW: Dart mode=2 fault=无故障 darts=4 home=1 latch=2
+[21:54:42] FW: Dart step=发射：解锁
+[21:54:43] EVENT step=飞行 darts=4 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:43] state mode=2 fault=0 step=飞行 darts=4 shot=1 T=0.245 P=0.245 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.02 flags=2 age=1100
+[21:54:44] FW: Dart mode=2 fault=无故障 darts=3 home=1 latch=2
+[21:54:44] FW: Dart step=装填：推杆收起
+[21:54:44] EVENT step=装填：摆臂回 +2.5 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:44] darts: 4 -> 3
+[21:54:44] state mode=2 fault=0 step=装填：摆臂回 +2.5 darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.22 flags=7 age=0
+[21:54:45] FW: Dart step=装填：摆臂回 +2.5°
+[21:54:45] EVENT step=装填：摆臂回 +2.5 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:45] state mode=2 fault=0 step=装填：摆臂回 +2.5 darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.42 flags=7 age=100
+[21:54:46] EVENT step=装填：滑块下到� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:46] FW: Dart step=装填：滑块下到锁止位上方
+[21:54:46] state mode=2 fault=0 step=装填：滑块下到� darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.42 flags=2 age=1100
+[21:54:47] EVENT step=装填：滑块下到� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:47] state mode=2 fault=0 step=装填：滑块下到� darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.42 flags=7 age=30
+[21:54:48] EVENT step=装填：滑块把发� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:48] state mode=2 fault=0 step=装填：滑块把发� darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.41 flags=7 age=200
+[21:54:49] FW: Dart step=装填：滑块把发射机构带下去
+[21:54:49] EVENT step=装填：滑块把发� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:49] state mode=2 fault=0 step=装填：滑块把发� darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.41 flags=2 age=1200
+[21:54:50] EVENT step=装填：慢慢抬升� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:50] FW: Dart step=装填：慢慢抬升到磁铁正下方
+[21:54:50] state mode=2 fault=0 step=装填：慢慢抬升� darts=3 shot=1 T=0.245 P=0.245 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.41 flags=7 age=0
+[21:54:51] mode: 2 -> 1  (yaw_target=0.2446, yaw_pos=0.2446, rc_switches=5)
+[21:54:51] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:51] state mode=1 fault=0 step=手动控制 darts=3 shot=1 T=0.245 P=0.244 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.41 flags=7 age=0
+[21:54:51] FW: Dart mode=1 fault=无故障 darts=3 home=1 latch=2
+[21:54:51] FW: Dart step=手动控制
+[21:54:52] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:52] state mode=1 fault=0 step=手动控制 darts=3 shot=1 T=-6.518 P=-6.5 v=0.01 | vis ok=True tgt=True st=1 dir=2 yaw=-0.2 flags=7 age=0
+[21:54:53] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:53] state mode=1 fault=0 step=手动控制 darts=3 shot=1 T=-6.518 P=-6.503 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.2 flags=2 age=1000
+[21:54:54] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:54] state mode=1 fault=0 step=手动控制 darts=3 shot=1 T=-6.518 P=-6.524 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.0 flags=7 age=100
+[21:54:55] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:55] state mode=1 fault=0 step=手动控制 darts=3 shot=1 T=-6.518 P=-6.514 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.0 flags=2 age=1100
+[21:54:55] mode: 1 -> 2  (yaw_target=-6.5267, yaw_pos=-6.5267, rc_switches=10)
+[21:54:56] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:56] state mode=2 fault=0 step=手动控制 darts=3 shot=1 T=-6.527 P=-6.525 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.0 flags=2 age=2120
+[21:54:57] FW: 视觉瞄准: 到位 yaw=0.00deg[m
+[21:54:57] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:57] state mode=2 fault=0 step=手动控制 darts=3 shot=1 T=-6.527 P=-6.525 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=101
+[21:54:58] EVENT step=手动控制 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:58] state mode=2 fault=0 step=手动控制 darts=3 shot=1 T=-6.527 P=-6.528 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=1041
+[21:54:59] EVENT step=装填：推杆收起 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:54:59] state mode=2 fault=0 step=装填：推杆收起 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=2071
+[21:55:00] EVENT step=装填：摆臂回 +2.5 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:00] state mode=2 fault=0 step=装填：摆臂回 +2.5 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:01] EVENT step=装填：滑块把发� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:01] state mode=2 fault=0 step=装填：滑块把发� darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:02] EVENT step=装填：滑块把发� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:02] state mode=2 fault=0 step=装填：滑块把发� darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=700
+[21:55:03] EVENT step=装填：张开夹爪 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:03] FW: Dart step=装填：张开夹爪
+[21:55:03] state mode=2 fault=0 step=装填：张开夹爪 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:04] EVENT step=装填：慢慢抬升� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:04] state mode=2 fault=0 step=装填：慢慢抬升� darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=200
+[21:55:05] EVENT step=装填：慢慢抬升� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:05] state mode=2 fault=0 step=装填：慢慢抬升� darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=1200
+[21:55:06] EVENT step=装填：慢慢抬升� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:06] state mode=2 fault=0 step=装填：慢慢抬升� darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:07] FW: Dart step=装填：等待推杆压到位
+[21:55:07] EVENT step=装填：等待推杆� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:07] state mode=2 fault=0 step=装填：等待推杆� darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:08] EVENT step=装填：推杆收起 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:08] state mode=2 fault=0 step=装填：推杆收起 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:09] EVENT step=装填：压下锁止 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:09] state mode=2 fault=0 step=装填：压下锁止 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:10] FW: Dart step=装填：压下锁止
+[21:55:10] EVENT step=装填：压下锁止 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:10] state mode=2 fault=0 step=装填：压下锁止 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.01 flags=7 age=0
+[21:55:11] FW: Dart mode=2 fault=无故障 darts=3 home=1 latch=0
+[21:55:11] FW: Dart step=装填：锁止
+[21:55:11] EVENT step=装填：锁止 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:11] state mode=2 fault=0 step=装填：锁止 darts=3 shot=1 T=-6.527 P=-6.526 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=300
+[21:55:12] EVENT step=装填：锁止确认 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:12] FW: Dart step=装填：锁止确认
+[21:55:13] state mode=2 fault=0 step=装填：锁止确认 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.0 flags=7 age=0
+[21:55:13] EVENT step=装填：滑块回位 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:13] FW: Dart mode=2 fault=无故障 darts=3 home=1 latch=1
+[21:55:13] FW: Dart step=装填：滑块回位
+[21:55:14] state mode=2 fault=0 step=装填：滑块回位 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.0 flags=7 age=0
+[21:55:14] EVENT step=装填：滑块回位 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:15] state mode=2 fault=0 step=装填：滑块回位 darts=3 shot=1 T=-6.527 P=-6.526 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.0 flags=2 age=800
+[21:55:15] EVENT step=取镖：推杆收起 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:16] state mode=2 fault=0 step=取镖：推杆收起 darts=3 shot=1 T=-6.527 P=-6.527 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.0 flags=7 age=0
+[21:55:16] EVENT step=取镖：摆到右侧� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:16] FW: Dart step=取镖：摆到右侧镖座
+[21:55:17] state mode=2 fault=0 step=取镖：摆到右侧� darts=3 shot=1 T=-6.527 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.01 flags=7 age=0
+[21:55:17] EVENT step=取镖：下探 darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:17] FW: Dart step=取镖：下探
+[21:55:18] state mode=2 fault=0 step=取镖：下探 darts=3 shot=1 T=-6.527 P=-6.526 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.02 flags=2 age=700
+[21:55:18] EVENT step=取镖：等磁铁吸� darts=3 shot=1 pitch_mm=39 tx_drops=0 crc_err=0
+[21:55:18] EVENT step=发射：解锁 darts=3 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:18] shot_number: 1 -> 2
+[21:55:19] state mode=2 fault=0 step=发射：解锁 darts=3 shot=2 T=-6.527 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.02 flags=7 age=0
+[21:55:19] EVENT step=飞行 darts=3 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:20] state mode=2 fault=0 step=飞行 darts=3 shot=2 T=-6.527 P=-6.526 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.02 flags=2 age=900
+[21:55:20] FW: Dart mode=2 fault=无故障 darts=2 home=1 latch=2
+[21:55:20] FW: Dart step=取镖：抬起
+[21:55:20] EVENT step=取镖：抬起 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:20] darts: 3 -> 2
+[21:55:21] state mode=2 fault=0 step=取镖：抬起 darts=2 shot=2 T=-6.527 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.28 flags=7 age=0
+[21:55:21] EVENT step=装填：推杆收起 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:22] state mode=2 fault=0 step=装填：推杆收起 darts=2 shot=2 T=-6.527 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.38 flags=7 age=0
+[21:55:22] EVENT step=装填：摆臂回 +2.5 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:23] state mode=2 fault=0 step=装填：摆臂回 +2.5 darts=2 shot=2 T=-6.527 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.39 flags=7 age=100
+[21:55:23] EVENT step=装填：滑块下到� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:24] state mode=2 fault=0 step=装填：滑块下到� darts=2 shot=2 T=-6.527 P=-6.526 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.39 flags=2 age=1100
+[21:55:24] mode: 2 -> 1  (yaw_target=-6.5265, yaw_pos=-6.5265, rc_switches=1)
+[21:55:24] FW: Dart mode=1 fault=无故障 darts=2 home=1 latch=2
+[21:55:24] FW: Dart step=手动控制
+[21:55:24] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:25] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-6.526 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.36 flags=7 age=0
+[21:55:25] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:26] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-6.526 P=-6.526 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.36 flags=7 age=200
+[21:55:26] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:27] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-6.526 P=-6.526 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.36 flags=2 age=1200
+[21:55:27] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:28] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-9.668 P=-8.034 v=-13.99 | vis ok=True tgt=True st=1 dir=2 yaw=-0.36 flags=7 age=0
+[21:55:28] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:29] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-12.543 P=-12.548 v=-0.01 | vis ok=True tgt=True st=1 dir=2 yaw=-0.02 flags=7 age=0
+[21:55:29] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:30] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-12.543 P=-12.545 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.02 flags=2 age=1000
+[21:55:30] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:30] FW: 视觉瞄准: 到位 yaw=-0.01deg[m
+[21:55:31] state mode=1 fault=0 step=手动控制 darts=2 shot=2 T=-12.543 P=-12.544 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.0 flags=7 age=0
+[21:55:31] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:32] mode: 1 -> 2  (yaw_target=-12.5457, yaw_pos=-12.5457, rc_switches=6)
+[21:55:32] state mode=2 fault=0 step=手动控制 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.0 flags=7 age=0
+[21:55:32] FW: 视觉瞄准: 到位 yaw=-0.00deg[m
+[21:55:32] EVENT step=手动控制 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:33] state mode=2 fault=0 step=手动控制 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.0 flags=2 age=600
+[21:55:33] FW: Dart step=装填：推杆收起
+[21:55:33] EVENT step=装填：推杆收起 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:34] state mode=2 fault=0 step=装填：推杆收起 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.0 flags=7 age=0
+[21:55:34] EVENT step=装填：摆臂回 +2.5 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:34] FW: Dart step=装填：摆臂回 +2.5°
+[21:55:35] state mode=2 fault=0 step=装填：摆臂回 +2.5 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:35] EVENT step=装填：滑块下到� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:36] FW: Dart step=装填：滑块下到锁止位上方
+[21:55:36] state mode=2 fault=0 step=装填：滑块下到� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=400
+[21:55:36] EVENT step=装填：滑块下到� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:37] state mode=2 fault=0 step=装填：滑块下到� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:37] FW: Dart step=装填：滑块把发射机构带下去
+[21:55:37] EVENT step=装填：滑块把发� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:38] state mode=2 fault=0 step=装填：滑块把发� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=500
+[21:55:38] EVENT step=装填：张开夹爪 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:39] state mode=2 fault=0 step=装填：张开夹爪 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=1500
+[21:55:39] EVENT step=装填：慢慢抬升� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:39] FW: Dart step=装填：慢慢抬升到磁铁正下方
+[21:55:40] state mode=2 fault=0 step=装填：慢慢抬升� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:40] EVENT step=装填：慢慢抬升� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:41] state mode=2 fault=0 step=装填：慢慢抬升� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=400
+[21:55:41] EVENT step=装填：慢慢抬升� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:42] state mode=2 fault=0 step=装填：慢慢抬升� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=1500
+[21:55:42] EVENT step=装填：推杆下放 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:42] FW: Dart step=装填：推杆下放
+[21:55:43] state mode=2 fault=0 step=装填：推杆下放 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:43] EVENT step=装填：磁铁通电� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:44] state mode=2 fault=0 step=装填：磁铁通电� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:44] EVENT step=装填：滑块下到� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:45] state mode=2 fault=0 step=装填：滑块下到� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:45] EVENT step=装填：压下锁止 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:46] state mode=2 fault=0 step=装填：压下锁止 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:46] FW: Dart mode=2 fault=无故障 darts=2 home=1 latch=0
+[21:55:46] FW: Dart step=装填：锁止
+[21:55:46] EVENT step=装填：锁止 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:47] state mode=2 fault=0 step=装填：锁止 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:47] EVENT step=装填：锁止确认 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:47] FW: Dart step=装填：锁止确认
+[21:55:48] state mode=2 fault=0 step=装填：锁止确认 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.01 flags=2 age=500
+[21:55:48] EVENT step=装填：滑块回位 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:49] FW: Dart mode=2 fault=无故障 darts=2 home=1 latch=1
+[21:55:49] FW: Dart step=装填：滑块回位
+[21:55:49] state mode=2 fault=0 step=装填：滑块回位 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=0
+[21:55:49] EVENT step=装填：滑块回位 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:50] state mode=2 fault=0 step=装填：滑块回位 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=300
+[21:55:50] EVENT step=装填：滑块回位 darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:51] state mode=2 fault=0 step=装填：滑块回位 darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.0 flags=2 age=1300
+[21:55:51] EVENT step=取镖：摆到左侧� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:51] FW: Dart step=取镖：摆到左侧镖座
+[21:55:52] state mode=2 fault=0 step=取镖：摆到左侧� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.0 flags=7 age=0
+[21:55:52] EVENT step=取镖：摆到左侧� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:52] FW: Dart step=取镖：下探
+[21:55:53] state mode=2 fault=0 step=取镖：摆到左侧� darts=2 shot=2 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.01 flags=2 age=300
+[21:55:53] EVENT step=取镖：等磁铁吸� darts=2 shot=2 pitch_mm=57 tx_drops=0 crc_err=0
+[21:55:53] EVENT step=发射：解锁 darts=2 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:55:53] shot_number: 2 -> 3
+[21:55:54] FW: Dart mode=2 fault=无故障 darts=2 home=1 latch=2
+[21:55:54] FW: Dart step=发射：解锁
+[21:55:54] state mode=2 fault=0 step=发射：解锁 darts=2 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.01 flags=2 age=1300
+[21:55:54] EVENT step=飞行 darts=2 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:55:55] state mode=2 fault=0 step=飞行 darts=2 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.01 flags=7 age=100
+[21:55:55] FW: Dart mode=2 fault=无故障 darts=1 home=1 latch=2
+[21:55:55] FW: Dart step=取镖：抬起
+[21:55:55] EVENT step=取镖：抬起 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:55:55] darts: 2 -> 1
+[21:55:56] state mode=2 fault=0 step=取镖：抬起 darts=1 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.05 flags=7 age=0
+[21:55:56] EVENT step=装填：推杆收起 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:55:57] state mode=2 fault=0 step=装填：推杆收起 darts=1 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.05 flags=7 age=0
+[21:55:57] EVENT step=装填：摆臂回 +2.5 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:55:58] state mode=2 fault=0 step=装填：摆臂回 +2.5 darts=1 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.07 flags=7 age=0
+[21:55:58] EVENT step=装填：滑块下到� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:55:59] state mode=2 fault=0 step=装填：滑块下到� darts=1 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.06 flags=7 age=0
+[21:55:59] EVENT step=装填：滑块下到� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:00] mode: 2 -> 1  (yaw_target=-12.5457, yaw_pos=-12.5457, rc_switches=1)
+[21:56:00] state mode=1 fault=0 step=装填：滑块下到� darts=1 shot=3 T=-12.546 P=-12.546 v=-0.01 | vis ok=False tgt=False st=1 dir=0 yaw=-0.06 flags=2 age=700
+[21:56:00] FW: Dart mode=1 fault=无故障 darts=1 home=1 latch=2
+[21:56:00] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:01] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-12.546 P=-12.546 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.06 flags=2 age=1700
+[21:56:01] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:02] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-12.546 P=-12.097 v=7.88 | vis ok=True tgt=True st=1 dir=0 yaw=-0.06 flags=7 age=0
+[21:56:02] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:03] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-8.489 P=-8.524 v=-2.77 | vis ok=False tgt=False st=1 dir=0 yaw=-0.06 flags=2 age=1000
+[21:56:03] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:04] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-12.361 P=-14.83 v=-14.37 | vis ok=False tgt=False st=1 dir=0 yaw=-0.06 flags=2 age=2000
+[21:56:04] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:05] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-17.045 P=-17.045 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.15 flags=7 age=20
+[21:56:05] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:06] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-17.907 P=-17.907 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.15 flags=2 age=1020
+[21:56:06] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:07] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-17.907 P=-17.907 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.15 flags=2 age=2020
+[21:56:07] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:08] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-13.951 P=-14.143 v=1.33 | vis ok=True tgt=True st=1 dir=1 yaw=0.12 flags=7 age=0
+[21:56:08] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:09] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=1 yaw=0.12 flags=2 age=900
+[21:56:09] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:10] state mode=1 fault=0 step=手动控制 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=1 yaw=0.12 flags=2 age=1900
+[21:56:10] mode: 1 -> 2  (yaw_target=-13.9511, yaw_pos=-13.9511, rc_switches=6)
+[21:56:10] EVENT step=手动控制 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:11] FW: Dart step=手动控制
+[21:56:11] state mode=2 fault=0 step=手动控制 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=1 yaw=0.03 flags=7 age=0
+[21:56:11] EVENT step=装填：推杆收起 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:12] FW: Dart step=装填：滑块下到锁止位上方
+[21:56:12] state mode=2 fault=0 step=装填：推杆收起 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:12] EVENT step=装填：滑块把发� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:13] state mode=2 fault=0 step=装填：滑块把发� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:13] FW: Dart step=装填：滑块把发射机构带下去
+[21:56:13] EVENT step=装填：滑块把发� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:14] state mode=2 fault=0 step=装填：滑块把发� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:14] EVENT step=装填：慢慢抬升� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:15] FW: Dart step=装填：慢慢抬升到磁铁正下方
+[21:56:15] state mode=2 fault=0 step=装填：慢慢抬升� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.03 flags=2 age=400
+[21:56:15] EVENT step=装填：慢慢抬升� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:16] state mode=2 fault=0 step=装填：慢慢抬升� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.03 flags=2 age=1400
+[21:56:16] EVENT step=装填：慢慢抬升� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:17] state mode=2 fault=0 step=装填：慢慢抬升� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:17] EVENT step=装填：慢慢抬升� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:18] state mode=2 fault=0 step=装填：慢慢抬升� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:18] EVENT step=装填：等待推杆� darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:18] FW: Dart step=装填：等待推杆压到位
+[21:56:19] state mode=2 fault=0 step=装填：等待推杆� darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:19] EVENT step=装填：推杆收起 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:20] state mode=2 fault=0 step=装填：推杆收起 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:20] EVENT step=装填：压下锁止 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:21] FW: Dart step=装填：压下锁止
+[21:56:21] state mode=2 fault=0 step=装填：压下锁止 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:21] EVENT step=装填：压下锁止 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:22] state mode=2 fault=0 step=装填：压下锁止 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:22] FW: Dart mode=2 fault=无故障 darts=1 home=1 latch=0
+[21:56:22] EVENT step=装填：锁止 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:23] state mode=2 fault=0 step=装填：锁止 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.03 flags=7 age=0
+[21:56:23] EVENT step=装填：锁止确认 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:24] FW: Dart mode=2 fault=无故障 darts=1 home=1 latch=1
+[21:56:24] state mode=2 fault=0 step=装填：锁止确认 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.03 flags=2 age=800
+[21:56:24] EVENT step=装填：滑块回位 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:25] state mode=2 fault=0 step=装填：滑块回位 darts=1 shot=3 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=0.03 flags=2 age=1800
+[21:56:25] EVENT step=装填：滑块回位 darts=1 shot=3 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:26] EVENT step=发射：解锁 darts=1 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:26] shot_number: 3 -> 4
+[21:56:26] state mode=2 fault=0 step=发射：解锁 darts=1 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=0.02 flags=7 age=0
+[21:56:27] EVENT step=飞行 darts=1 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:27] state mode=2 fault=0 step=飞行 darts=1 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.09 flags=2 age=300
+[21:56:28] FW: Dart mode=2 fault=无故障 darts=0 home=1 latch=2
+[21:56:28] FW: Dart step=空闲
+[21:56:28] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:28] darts: 1 -> 0
+[21:56:28] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.09 flags=2 age=1300
+[21:56:29] FW: 视觉瞄准: 到位 yaw=-0.12deg[m
+[21:56:29] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:29] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.13 flags=7 age=0
+[21:56:30] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:30] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.13 flags=2 age=700
+[21:56:31] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:31] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.13 flags=2 age=1700
+[21:56:32] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:32] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.13 flags=7 age=0
+[21:56:33] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:33] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.13 flags=2 age=600
+[21:56:34] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:34] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.13 flags=2 age=1700
+[21:56:35] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:35] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:36] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:36] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=500
+[21:56:37] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:37] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=1500
+[21:56:38] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:38] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:39] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:39] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:40] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:40] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=100
+[21:56:41] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:41] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:42] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:42] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=500
+[21:56:43] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:43] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=1500
+[21:56:44] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:44] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:45] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:45] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=400
+[21:56:46] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:46] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=1400
+[21:56:47] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:47] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:48] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:48] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:49] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:49] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.13 flags=7 age=0
+[21:56:50] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:50] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.14 flags=7 age=0
+[21:56:51] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:51] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:52] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:52] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:53] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:53] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:54] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:54] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=300
+[21:56:55] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:55] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=1300
+[21:56:56] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:56] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:57] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:57] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:58] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:58] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:56:59] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:56:59] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:00] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:00] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:01] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:01] FW: Dart mode=2 fault=无故障 darts=0 home=1 latch=2
+[21:57:01] FW: Dart step=空闲
+[21:57:01] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:02] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:03] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=300
+[21:57:03] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:04] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.13 flags=7 age=0
+[21:57:04] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:05] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.12 flags=7 age=200
+[21:57:05] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:06] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=2 yaw=-0.12 flags=2 age=1200
+[21:57:06] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:07] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=2 yaw=-0.11 flags=7 age=0
+[21:57:07] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:08] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:08] FW: 视觉瞄准: 到位 yaw=-0.11deg[m
+[21:57:08] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:09] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=800
+[21:57:09] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:10] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.13 flags=7 age=0
+[21:57:10] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:11] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=20
+[21:57:11] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:12] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=600
+[21:57:12] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:13] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=10
+[21:57:13] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:14] state mode=2 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:14] mode: 2 -> 1  (yaw_target=-13.9511, yaw_pos=-13.9511, rc_switches=1)
+[21:57:14] mode: 1 -> 0  (yaw_target=-13.9511, yaw_pos=-13.9511, rc_switches=0)
+[21:57:14] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:14] FW: Dart mode=0 fault=无故障 darts=0 home=1 latch=2
+[21:57:15] state mode=0 fault=0 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:15] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:15] FW: 故障:遥控器离线[m
+[21:57:15] fault: 0 -> 1  (yaw_target=-13.9511, yaw_pos=-13.9514, rc_switches=0)
+[21:57:16] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=-0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:16] FW: Dart mode=0 fault=遥控器离线 darts=0 home=1 latch=2
+[21:57:16] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:17] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=-0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=100
+[21:57:17] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:18] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=-0.02 | vis ok=False tgt=False st=1 dir=0 yaw=-0.12 flags=2 age=1100
+[21:57:18] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:19] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:19] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:20] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:20] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:21] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=-0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:21] EVENT step=空闲 darts=0 shot=4 pitch_mm=73 tx_drops=0 crc_err=0
+[21:57:22] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.952 v=0 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:23] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:24] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:25] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:26] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:27] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:28] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:29] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:30] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:31] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:32] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:33] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:34] state mode=0 fault=1 step=空闲 darts=0 shot=4 T=-13.951 P=-13.951 v=0.01 | vis ok=True tgt=True st=1 dir=0 yaw=-0.12 flags=7 age=0
+[21:57:35] MONITOR END {"duration": 180.0, "modes_seen": [0, 1, 2], "faults_seen": [0, 1], "tv_flags_seen": [2, 7], "aim_lines": [[21.59, "视觉瞄准: 到位 yaw=0.00deg\u001b[m"], [55.19, "视觉瞄准: 到位 yaw=-0.01deg\u001b[m"], [56.86, "视觉瞄准: 到位 yaw=-0.00deg\u001b[m"], [113.73, "视觉瞄准: 到位 yaw=-0.12deg\u001b[m"], [152.55, "视觉瞄准: 到位 yaw=-0.11deg\u001b[m"]], "n_tf": 8294, "n_tv": 2001, "darts_final": 0, "shot_final": 4, "yaw_target_final": -13.95108699798584, "yaw_pos_final": -13.951427459716797}

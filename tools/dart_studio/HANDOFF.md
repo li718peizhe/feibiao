@@ -177,6 +177,11 @@ mortar_vision_node                            tools/vision_ros_source.py
 详见 `baseline_16m_20261220.md`：12 s 采样 143 点，检测 141/143，yaw 均值 **+0.111°**、std 0.0005°、峰峰 0.0025°；`[TX]` 全部 `state=1 dir=正对`；固件 `0x12`：`online=true, has_target=true, direction=0, yaw_deg≈0.111, age 0~40ms, rx_invalid=0, rx_crc_errors=0, flags=7`。
 本次同时给 BIAO 增加 `/tx/target_direction`（0 正对/1 左/2 右/255 无目标），DartStudio sidecar 优先用它，修复了 `vision_biao` 按 yaw 符号估方向与固件 `direction=0` 不一致的问题（HUD 曾显示 左侧 而固件是 正对）。
 
+### 3.10 5m 实机标定第 1 轮（2026-12-20）
+
+板子已是 5m（`kVisionYawGain` id45 初始 0、`kVisionAimTolerance` id46=0.002618 rad=0.15°）。遥控器把 yaw 点开到左侧 2.70° 后：V0=0.0472 rad(2.70°) dir=1，P0=81.7190 rad；写 `kVisionYawGain=+100` 后固件 3 步走到 V1=0.0337 rad(1.93°) dir=1，P1=94.4578 rad，日志 `视觉瞄准: 停止 yaw=1.92deg`；`gain=(P1-P0)/(V0-V1)=+945.1`（几何参考 ±949.5）。详见 `records/20261220_16m_baseline/gain_calibration_round1.md`。
+注意：`TelemetryFast.yaw_pos` 单位是 **rad**（固件文本 `Dart ... yaw=%.2frev` 是 rad÷2π）。当前板子 RAM 中 gain 暂为 100。
+
 ## 4. 没验的 / 待确认
 
 1. **相机是否随 yaw 转（最高优先，现场实物确认）**：转发射架时画面必须跟着转；若相机固定底座，BIAO 的 `yaw` 含义不适用于 5m 增量步进，需改绝对位置方案。

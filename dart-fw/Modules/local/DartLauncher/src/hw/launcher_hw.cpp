@@ -552,10 +552,12 @@ void LauncherHardware::Tick(double now, double dt) {
             }
             if (command_.mode == Mode::Manual && !sequence_.Busy()) { Manual(command_, mode_dt_, now); }
         }
+        UpdateVisionAim();
         if (sequence_.Busy()) { sequence_.Tick(now, command_.mode != Mode::Powerless); }
         mode_dt_ = 0;
         RefreshState(now);
         const ParamWriteGate gate = BuildParamGate();
+        const std::uint32_t prev_params_version = applied_params_version_;
         if (host_port_.CommitParams(gate, active_params_, applied_params_version_)) {
             slider_left_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
             slider_right_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
@@ -563,6 +565,7 @@ void LauncherHardware::Tick(double now, double dt) {
             yaw_.Axis().SetGains(active_params_.yaw_pos, active_params_.yaw_speed);
             yaw_.Axis().SetCenterSpeed(active_params_.yaw_center_speed);
             arm_.Axis().SetGains(kArmPos, active_params_.arm_speed_gains);
+            if (applied_params_version_ != prev_params_version) { vision_aim_.Reset(); }
         }
     }
     // 每拍刷新故障边沿日志与蜂鸣器；state_ 在本拍已 RefreshState 过（含流程故障）。
@@ -801,6 +804,43 @@ ParamWriteGate LauncherHardware::BuildParamGate() const {
     gate.decocking = sequence_.Decocking();
     gate.slider_must_hold = Safety::SliderMustHold(state_);
     return gate;
+}
+
+void LauncherHardware::UpdateVisionAim() {
+    const std::uint32_t now_ms = LibXR::Timebase::GetMilliseconds();
+    const VisionSnapshot vis = host_port_.GetVisionSnapshot(now_ms);
+    const bool manual = command_.mode == Mode::Manual;
+    const bool automatic = command_.mode == Mode::Automatic;
+    const bool allow = kYawInstalled && yaw_.Axis().Homed() && !Homing(yaw_.Axis()) &&
+        (manual || automatic) && state_.fault == SafetyFault::None && !command_.estop &&
+        (state_.remote_online || command_.match_override) && !command_.leave_manual &&
+        ((manual && command_.group == ManualGroup::Aim && command_.yaw_rate == 0.0) || automatic) &&
+        !sequence_.Busy();
+    VisionAimInput in{};
+    in.vision = vis;
+    in.now_ms = now_ms;
+    in.allow = allow;
+    in.yaw_settled = yaw_.Axis().Settled(kYawTolerance, kYawVelocityTolerance);
+    in.yaw_target = yaw_.Axis().Target();
+    in.yaw_min = yaw_.Axis().Minimum();
+    in.yaw_max = yaw_.Axis().Maximum();
+    in.gain = active_params_.vision_yaw_gain;
+    in.tolerance = active_params_.vision_aim_tolerance;
+    const VisionAimOutput out = vision_aim_.Update(in);
+    if (out.set_target) { yaw_.Axis().RampTo(out.target_rad, kVisionYawSpeed); }
+    switch (out.event) {
+    case VisionAimEvent::Uncalibrated:
+        XR_LOG_INFO("视觉瞄准: 未标定 增益=0");
+        break;
+    case VisionAimEvent::Aligned:
+        XR_LOG_INFO("视觉瞄准: 到位 yaw=%.2fdeg", vis.frame.yaw_rad * 180.0 / kPi);
+        break;
+    case VisionAimEvent::Stopped:
+        XR_LOG_INFO("视觉瞄准: 停止 yaw=%.2fdeg", vis.frame.yaw_rad * 180.0 / kPi);
+        break;
+    case VisionAimEvent::None:
+        break;
+    }
 }
 
 void LauncherHardware::RecordControlTiming(std::uint32_t tick_us, std::uint32_t wake_gap_ms) {

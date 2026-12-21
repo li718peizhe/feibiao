@@ -84,8 +84,9 @@ modules:
       - referee: referee
       - dbus: usart3
       - lock_pwm: pwm_tim8_ch2
-      - crank_pwm: pwm_tim8_ch3
+      - crank_pwm: pwm_tim1_ch1
       - magnet_pwm: pwm_tim1_ch3
       - tension_uart: usart1
+      - buzzer_pwm: pwm_tim4_ch3
 settings:
   monitor_sleep_ms: 1000

@@ -52,6 +52,10 @@ constexpr ParamDesc kParamTable[] = {
      static_cast<float>(kArmSpeedGains.max_iout), true},
     {ParamId::ArmSpeed, "kArmSpeed", 0.5f, 5.0f, static_cast<float>(kArmSpeed), false},
     {ParamId::ServoSpeed, "kServoSpeed", 1.0f, 7.0f, static_cast<float>(kServoSpeed), false},
+
+    {ParamId::VisionYawGain, "kVisionYawGain", -3000.0f, 3000.0f, static_cast<float>(kVisionYawGain), true},
+    {ParamId::VisionAimTolerance, "kVisionAimTolerance", 0.0005f, 0.0175f,
+     static_cast<float>(kVisionAimTolerance), true},
 };
 
 std::uint32_t Fnv1aMix(std::uint32_t hash, const void *data, std::size_t len) {
@@ -164,6 +168,9 @@ float TunableParamStore::ReadField(const RuntimeParams &p, ParamId id) {
     case ParamId::ArmSpeedMaxIout: return static_cast<float>(p.arm_speed_gains.max_iout);
     case ParamId::ArmSpeed: return static_cast<float>(p.arm_speed);
     case ParamId::ServoSpeed: return static_cast<float>(p.servo_speed);
+
+    case ParamId::VisionYawGain: return static_cast<float>(p.vision_yaw_gain);
+    case ParamId::VisionAimTolerance: return static_cast<float>(p.vision_aim_tolerance);
     }
     return 0.0f;
 }
@@ -209,6 +216,9 @@ void TunableParamStore::WriteField(RuntimeParams &p, ParamId id, float v) {
     case ParamId::ArmSpeedMaxIout: p.arm_speed_gains.max_iout = v; break;
     case ParamId::ArmSpeed: p.arm_speed = v; break;
     case ParamId::ServoSpeed: p.servo_speed = v; break;
+
+    case ParamId::VisionYawGain: p.vision_yaw_gain = v; break;
+    case ParamId::VisionAimTolerance: p.vision_aim_tolerance = v; break;
     }
 }
 

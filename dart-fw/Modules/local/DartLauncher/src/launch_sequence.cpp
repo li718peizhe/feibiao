@@ -268,7 +268,7 @@ void LaunchSequence::ExpandCock() {
 void LaunchSequence::LoadSteps() {
     const Step steps[]{
         {"装填：推杆收起", Action::Crank, Condition::Crank, 0, kServoTimeout},
-        {"装填：摆臂回 +2.5°", Action::Arm, Condition::Arm, Radians(2.5), kFetchArmTimeout},
+        {"装填：摆臂回 +2.2°", Action::Arm, Condition::Arm, kLoadAngle, kFetchArmTimeout},
         {"装填：滑块下到锁止位上方", Action::Slider, Condition::Approach, kProbePosition, kPressTimeout},
         {"装填：滑块把发射机构带下去", Action::Press, Condition::Pressed, kPressSearchLimit, kPressTimeout},
         {"装填：张开夹爪", Action::Lock, Condition::Lock, kLockOpen, kServoTimeout},
@@ -325,7 +325,7 @@ void LaunchSequence::FetchSteps(int side, double park) {
         {"取镖：等磁铁吸稳", Action::Grip, Condition::Wait, kFetchGripTime, kFetchGripTime + 1, side},
         {"取镖：抬起", Action::Crank, Condition::Crank, 0,
          kServoTimeout + (side > 0 ? kCrankFetchRight : kCrankFetchLeft) / kCrankLiftSpeed, 0, kCrankLiftSpeed},
-        {std::fabs(park - Radians(2.5)) < 1e-6 ? "取镖：摆回 +2.5°" :
+        {std::fabs(park - kLoadAngle) < 1e-6 ? "取镖：摆回 +2.2°" :
          (park != 0 ? "取镖：摆到待命位" : "取镖：摆回 0°"), Action::Arm,
          Condition::Arm, park, kFetchArmTimeout}
     };
@@ -407,7 +407,7 @@ void LaunchSequence::ExpandLoad() {
     if (side != 0) {
         const Step retry{"装填", Action::Load, Condition::Immediate};
         if (Prepend(&retry, 1)) {
-            FetchSteps(side, Radians(2.5));
+            FetchSteps(side, kLoadAngle);
         }
     } else if (!inventory_.Seated()) {
         Fail(SafetyFault::NoDarts);

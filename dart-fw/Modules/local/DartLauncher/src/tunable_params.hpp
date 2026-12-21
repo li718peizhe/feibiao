@@ -49,6 +49,10 @@ enum class ParamId : std::uint16_t {
     ArmSpeedMaxIout = 34,
     ArmSpeed = 35,
     ServoSpeed = 36,
+
+    // 37..44 保留给 5l；5m 使用 45..46。
+    VisionYawGain = 45,
+    VisionAimTolerance = 46,
 };
 
 struct ParamDesc {
@@ -72,6 +76,8 @@ struct RuntimeParams {
     PidGains arm_speed_gains = kArmSpeedGains;
     double arm_speed = kArmSpeed;
     double servo_speed = kServoSpeed;
+    double vision_yaw_gain = kVisionYawGain;
+    double vision_aim_tolerance = kVisionAimTolerance;
 };
 
 struct ParamWriteGate {

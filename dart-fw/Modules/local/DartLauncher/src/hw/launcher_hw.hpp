@@ -12,6 +12,7 @@
 #include "tension_port.hpp"
 #include "host_port.hpp"
 #include "tunable_params.hpp"
+#include "vision_aim.hpp"
 #include "magnet_guard.hpp"
 #include "remote_port.hpp"
 #include "referee_port.hpp"
@@ -82,6 +83,7 @@ private:
     void PublishHostSnapshot(double now);
     void ProcessHostActuators();
     void HoldHostActuators(std::uint8_t mask);
+    void UpdateVisionAim();
     HostActuatorArbitrator host_actuators_;
     double host_crank_target_ = 0, host_crank_speed_ = kCrankPulseRate;
     HomeStartResult StartHome(ManualGroup group, double now);
@@ -101,6 +103,7 @@ private:
     TunableParamStore params_{};
     RuntimeParams active_params_{};
     std::uint32_t applied_params_version_ = 1;
+    VisionAim vision_aim_{};
     TensionPort tension_rs485_;
     HostPort host_port_;
     MotorPort slider_left_, slider_right_, pitch_, yaw_, arm_;

@@ -10,10 +10,10 @@
 #include "libxr.hpp"
 #include "thread.hpp"
 
-[[noreturn]] static inline void XRobotMain(LibXR::GPIO& LED_B, LibXR::PWM& pwm_tim1_ch3,
+[[noreturn]] static inline void XRobotMain(LibXR::GPIO& LED_B, LibXR::PWM& pwm_tim1_ch1,
+                                           LibXR::PWM& pwm_tim1_ch3,
                                            LibXR::PWM& pwm_tim4_ch3,
-                                           LibXR::PWM& pwm_tim8_ch2,
-                                           LibXR::PWM& pwm_tim8_ch3, LibXR::UART& usart1,
+                                           LibXR::PWM& pwm_tim8_ch2, LibXR::UART& usart1,
                                            LibXR::UART& usart3, LibXR::UART& usart6,
                                            LibXR::CAN& can1, LibXR::CAN& can2)
 {
@@ -109,9 +109,9 @@
 #line 74 "User/RobotConfig/artisans_dart.yaml"
                                     arm_motor, can1, can1, can2, can2, 514, 513, 515, 514,
 #line 83 "User/RobotConfig/artisans_dart.yaml"
-                                    517, referee, usart3, pwm_tim8_ch2, pwm_tim8_ch3,
+                                    517, referee, usart3, pwm_tim8_ch2, pwm_tim1_ch1,
 #line 88 "User/RobotConfig/artisans_dart.yaml"
-                                    pwm_tim1_ch3, usart1);
+                                    pwm_tim1_ch3, usart1, pwm_tim4_ch3);
 #line 116 "User/xrobot_main.hpp"
 
   for (;;)
@@ -124,7 +124,7 @@
 // XR_REGISTER marks a name for the generator; XRobotMain binds and type-checks it.
 #define XR_REGISTER(name, ...) static_cast<void>(name)
 #define XROBOT_MAIN()                                                                 \
-  ::XRobotMain(LED_B, pwm_tim1_ch3, pwm_tim4_ch3, pwm_tim8_ch2, pwm_tim8_ch3, usart1, \
+  ::XRobotMain(LED_B, pwm_tim1_ch1, pwm_tim1_ch3, pwm_tim4_ch3, pwm_tim8_ch2, usart1, \
                usart3, usart6, can1, can2)
 
 // xrobot: config "RobotConfig/artisans_dart.yaml"
@@ -138,4 +138,4 @@
 // xrobot: depends "../Modules/local/DartLauncher/DartLauncher.hpp"
 // xrobot: depends "../Modules/xrobot-org/BlinkLED/BlinkLED.hpp"
 // xrobot: depends "../Modules/xrobot-org/BuzzerAlarm/BuzzerAlarm.hpp"
-// xrobot: digest 5e08c454875bfb8bdd999c9a0f30df61cc159d5c7956eb104296f81c78bff185
+// xrobot: digest 7c33493b3492bc2246e237c7d4d3ca5e522d9183430f2d38875a0092b1d9f150

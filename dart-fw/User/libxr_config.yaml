@@ -1,5 +1,5 @@
 generator: 6.0.1
-terminal_source: usb_otg_fs_cdc
+terminal_source: ''
 software_timer:
   priority: 2
   stack_depth: 2048
@@ -52,14 +52,14 @@ USB:
   usb_otg_fs:
     enable: true
     ep0_packet_size: 8
-    tx_buffer_size: 128
-    rx_buffer_size: 128
-    rx_fifo_size: 256
-    tx_fifo_size: 128
+    tx_buffer_size: 512
+    rx_buffer_size: 256
+    rx_fifo_size: 512
+    tx_fifo_size: 512
     dma_section: ''
     cdc:
-    - tx_fifo_size: 128
-      rx_fifo_size: 128
+    - tx_fifo_size: 512
+      rx_fifo_size: 256
       queue_size: 3
       interface: XRobot Terminal
     vid: 7504
@@ -96,7 +96,7 @@ Terminal:
   max_line_size: 32
   max_arg_number: 5
   max_history_number: 5
-  run_as_thread: true
+  run_as_thread: false
   thread_stack_depth: 2048
   thread_priority: 3
 database:

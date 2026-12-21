@@ -1,62 +1,138 @@
-# 飞镖发射架项目交接（2026-11-21，Gemini 全面接手）
+# 飞镖发射架项目交接（2026-12-20 更新；Orca 主对话编排 / worker 执行 / reviewer 审查）
 
-写给接手这个项目的 Gemini（当前全面接手）及后续 AI 会话。先读“当前状态”“下一步”“工作方式”“代码规范”“关键安全规则”，其余按任务查。
+写给接手这个项目的 AI 与队友。先读“当前状态”“下一步”“工作方式”“代码规范”“关键安全规则”，其余按任务查。
 
 2026-11-13 以前的完整记录（逐轮调试经过、旧日志分析、10 月历史、完整提交表）在 [.backup/handoff.md.20261113.bak](.backup/handoff.md.20261113.bak)。要查某件事的来历时按关键词搜索，不整份读。
 
 文档入口：
 - [plans/rules-2027-dart.md](plans/rules-2027-dart.md)：规则条款（带原文行号）、长期计划（第五节）、完整形态考核（第七节）、2027 通信协议核对（第八节）。查规则先看这份。
-- [DartLauncher README](xrobot-local/DartLauncher/README.md)：功能、遥控、各流程、比赛流程、状态打印的完整说明。
-- [plans/tasks/](plans/tasks/)：每个任务一份文件，最新是 4j（`plans/tasks/4j-yaw-dual-end-final-v2.md`）。
+- [DartLauncher README](dart-fw/Modules/local/DartLauncher/README.md)：功能、遥控、各流程、比赛流程、状态打印的完整说明。
+- [plans/tasks/](plans/tasks/)：已实施的最新为 [5m 视觉 yaw 增量闭环瞄准接入](plans/tasks/5m-vision-yaw-aim-final.md)（2026-12-20 A/B 合稿，已实施、台架标定与收敛/安全验证通过、阶段 5 默认值固化 945 并过审；审查报告 `5m-vision-yaw-aim-review-r1.md`、`5m-vision-yaw-aim-review-r2.md`；最终镜像待烧录、未实车）；[5l 皮筋衰减监测与科研数据档案](plans/tasks/5l-rubber-decay-monitoring-final.md)（2026-12-15 21:09 定稿，状态已规划，按用户指示只交定稿、未派 worker；其实施时取代 5e 未实施部分）；[5k 视觉协议 v1.1 修订与电控视觉帧接入](plans/tasks/5k-vision-protocol-integration-final.md)（A/B 合稿，已实施、自测、固件构建并过审，待台架/实车验收）；[5j 四发半自动/连发换弹闭环 + 故障/超时蜂鸣器报警](plans/tasks/5j-four-dart-reload-closure-final.md)（A/B 合稿，已实施、自测、固件构建并过审，用户 2026-12-19 确认已烧录，待实车验收）；[5i 推杆 PWM 换口至 C1](plans/tasks/5i-crank-pwm-tim1-ch1-final.md)（已过审，待实车确认接线无抽搐）；[5g 半自动全流程](plans/tasks/5g-semi-auto-full-flow-final.md)；[5f 舵机防抽搐](plans/tasks/5f-reload-servo-stall-fix-final.md) 仅舵机部分通过审查，堵转放宽已撤回；[5e 皮筋稳定性监测](plans/tasks/5e-rubber-stability-monitoring-final.md) 已被 5l 取代，不再单独实施。
 - [plans/dart-fw-libxr.md](plans/dart-fw-libxr.md)：早期固件总计划，只按需查段落，不给 Codex 读。
 
-## 当前状态（2026-11-24，4j yaw M2006 接线启用与双端寻端回中实车通过；4g/4i 保留）
+## 当前状态（2026-12-20 深夜核对：板上已烧录 **5n 热修镜像**（提交 `c9d8eb7`，含 5m 阶段 5 默认 `VisionYawGain=945`、装填高度 `-0.15820 m`、放镖角 `+2.2°`；100 kHz OpenOCD 写入并 verify 258284 字节成功），待复测四发连发；5m 视觉 yaw 台架标定与收敛/安全验证通过（`gain=+945.1`，写 +945 后左右收敛 ≤0.02°、`direction=0`、离线保持与符号矛盾不故障）；5l 皮筋衰减监测与科研数据档案已定稿、状态已规划待实施；5k/5j 已上板待实车验收）
 
-2026-11-24 完成任务 4j：启用 `kYawInstalled=true`（CAN2、C610 电调 ID 2、反馈 `0x202`），实现双端接触寻端→自动退离→算术中点回中与 4f 自动回零集成，并经两轮独立审查（`APPROVED`）与实车现场验证通过。现场实测 `online=1/1/1/1/0`、双端总行程 `span=43.375rev`（`7200 rpm` 寻端 / `848` 限流），随后将 `kYawCenterSpeed` 调为 `6000 rpm`、`kManualYawSpeed` 为 `4800 rpm`、`kYawPos.kp` 调为 `0.06` 消除回中超调，实车确认回中直接稳停无超调。最新固件 `dart-fw/build/debug/DevC.elf` SHA-256 为 `f9ed1a66c3dc7da9c08b864cdc94ce4caf3f257fa2120f744d5a8ff8346efc51`（已烧录验证；原 4i 备份为 `dart-fw/build/DevC-before-4j.elf`），同步模块主机回归 `PASS: 1533678 checks`。当前 `dart-fw/Modules/local/DartLauncher`（8 文件）与 `dart-fw/User/RobotConfig/artisans_dart.yaml` 含未提交实车调参改动；`xrobot-local/DartLauncher` 隔离分支 `auto/4j-yaw-m2006` 停在提速前提交 `17566ccb17c63534685de8999f083feebe27a2f4`。
+2026-12-20 **任务 5n（装填放置热修：第 2 发掉镖 / 第 3 发摆臂偏右）**：
+- 背景：2026-12-20 四发连发实车（日志 `Downloads/salvo_4shot_monitor_20261220.json`）发现：第 2 发放置时发射机构偏高一点导致没放上去掉镖（t≈15.36 切手动）；第 3 发（右侧镖座预取）放置时 6020 摆臂整体向右偏一点导致飞镖没嵌入发射机构滑槽（t≈48.68 切手动）；两次切回自动重装后均成功发射、无 fault。定位嫌疑：`装填：慢慢抬升到磁铁正下方` 判据 `SliderAt(kLoadPosition, kSliderTolerance=3 mm)` 允许数 mm 高度误差且 `kLoadPosition=-0.15760 m` 为旧平均值；`装填：摆臂回 +2.5°` 写死，`MoveTo` 到位阈值 `kArmMoveTolerance=0.3°` 且总从右侧摆过来会停在目标右侧 0~0.3°、`ArmAt` 允许 `kServoTolerance=1.5°`。
+- 实施（模块提交 `c9d8eb7` `Tune reload placement height and arm load angle`，4 文件 `+23/−22`）：`src/dart_params.hpp` `kLoadPosition` `-0.15760→-0.15820 m`（降 0.6 mm）；新增 `constexpr double kLoadAngle = Radians(2.2)`（由 +2.5° 左移 0.3°）；`launch_sequence.cpp` 放镖/摆回目标与步骤名改用 `kLoadAngle`（`装填：摆臂回 +2.2°`、`取镖：摆回 +2.2°`）；`test/host_test.cpp` 同步断言；`README.md` 同步当前标定值。`kCrankPulseSeat=1575 µs` 暂未重标。未改安全/流程逻辑/遥测/5m 参数。
+- 验证：`host_test.exe` PASS `1534997 checks`（较 5m 阶段 5 的 1535010 少 13，系 2.5°→2.2° 使摆臂仿真到位路径略短；无语义删减）、`hx711_port_test.exe` PASS `2193`、纯逻辑依赖检查零输出；`cmake --build --preset debug -j 1` 零错，RAM `35568 B`/FLASH `258284 B`，`app_main/launch_sequence/launcher_hw/vision_aim` obj 22:21 重编；ELF SHA-256 `f0934f80aec50b4e72a6e9192b6e099d0e975232c885c1037e0ba2fad4587eb3`（9683932 B，22:21:55）。
+- 烧录波折与恢复：首次烧录失败后板卡在 HardFault 双异常 lockup（`OpenOCD 2000 kHz program` reset halt 超时、FPB/内存随机写失败）；`adapter speed 100` + `init; halt; flash write_image erase DevC.bin 0x08000000; verify_image DevC.bin 0x08000000; reset run; shutdown` 成功写入并 verify 258284 字节（此前 `stm32f4x mass_erase 0` 已擦除）。之后烧录用 **100 kHz + halt/bin 序列**最稳。
+- 状态：已烧录上板，待四发连发复测；若仍偏高/偏右按 0.3~0.5 mm / 0.1° 步进再调。未实车验收。
 
-2026-11-24 完成任务 4i：因整车换弹机构长期拆除，GM6020 摆臂与推杆舵机离线导致 `fault=电机离线` 全车 Safety 停止。实施最小配置变更临时关闭 `kArmInstalled=false` 与 `kCrankInstalled=false`（`kReloadInstalled` 自动推导为 `false`），解除离线阻断，使 pitch 与滑块可独立开展 4f 自动回零现场验收；保持 `kMagnetInstalled=true` 及全部历史标定值不变，4g RS485 读数与日志保持兼容。源码提交 `e17b490e8ffbefedc08c96d8d74396ba257487de`，dart-fw 提交 `fa0838b6b405db715d3be8eb552784da49f3cc35`（锁定 `local/DartLauncher@e17b490`）。
+2026-12-20 **任务 5m（视觉 yaw 增量闭环瞄准接入）**：
+- 背景：5k 只读视觉接入后，视觉组交接要求下一步让视觉真正驱动 yaw；原 `SetYaw()` 无任何流程调用，yaw 首次由程序化目标控制。定稿 `plans/tasks/5m-vision-yaw-aim-final.md`（A 版 `5m-vision-yaw-aim-proposal-main.md` + planner B 版 `5m-vision-yaw-aim-proposal-planner.md` 合稿），审查报告 `plans/tasks/5m-vision-yaw-aim-review-r1.md`（轮次 1 `APPROVED`）。
+- 实施（模块本地提交 `51cc93e`，9 文件 `+1034/−4`，工作区干净）：新增纯逻辑 `src/vision_aim.{hpp,cpp}` 五状态机 `Disabled/WaitSettle/WaitDelay/Collect/Hold`；`LauncherHardware::UpdateVisionAim()` 在 10 ms 控制块 `sequence_.Tick` 之前调用，门控 = yaw 已回零未在回零、手动仅 Aim 组且 `yaw_rate==0` 或自动模式、无故障/急停、`remote_online || match_override`、`!leave_manual`、`!sequence_.Busy()`；停稳连续 100 ms 后等 `Clamp(t_offset+50,100,400) ms`，收 3 个 `rx_ok` 新帧（≤600 ms）取平均；`|avg|≤容差 && direction==0` 才判 `aligned`，`direction==0` 但超容差仍用 yaw 精调；单步 ≤3° 视觉误差、最多 3 次修正、0.30° 再捕获滞环；同向顶软限位/等停稳 >8 s 只 `give_up_` 保持不报故障；视觉离线/无目标/`dir_sign_mismatch` 保持当前目标、绝不触发 `SafetyFault`；动作走 `RampTo(target, kVisionYawSpeed=kYawCenterSpeed)`（非阶跃 `SetTarget`）；`CommitParams` 参数版本变化时 Reset；3 条 ≤64 B 边沿日志（未标定/到位/停止）。参数 `ParamId 45 VisionYawGain`（有符号，输出轴 rad / 视觉 rad，初版默认 0 = 未标定不驱动，范围 -3000..3000；2026-12-20 台架标定后阶段 5 提交 `68fee8c` 已把默认改为 **945.0**）与 `46 VisionAimTolerance`（默认 0.15°，0.0005..0.0175），DartStudio 在线调参动态显示；不改 `Safety/FireBlocker/SliderMustHold/LockOpenAllowed/Aimed/LaunchSequence/MatchFlow/ModeLogic/MotorAxis` 与遥测布局（`TelemetryVision` 26 B/`TelemetryFast` 103 B/`TelemetryEvent` 50 B/`Dart vis` 行不变）。`README.md` 同步视觉瞄准、参数与台架步骤。
+- 验证：`host_test.exe` PASS `1535009 checks`（新增 `TestFiveM`，5k 为 1534902）、`hx711_port_test.exe` PASS `2193`、纯逻辑依赖检查零输出；`cmake --build --preset debug -j 1` 零错、模块零新警告，`app_main.cpp.obj`/`launcher_hw.cpp.obj`/`tunable_params.cpp.obj`/`vision_aim.cpp.obj` 重编，`text 257720 / data 552 / bss 100552`（RAM `35568 B` / FLASH `258284 B`）。ELF：worker 19:42 构建 `306dec1b13d4eca25ac745f715700e10d19f9f91d6da29e498a0f59fb0e03c5a`，reviewer 19:53 独立重建 `0f2fa8256ef6ab7b4a3ea552e1fe7da527b86eb85e8ea1fe4238a788ed77d2d0`（text/data/bss 相同、哈希不同；以提交 `51cc93e` + 烧录时 `build/debug/DevC.elf` 当前哈希为准）；reviewer 轮次 1 `APPROVED`（含独立复跑）。
+- 阶段 5（2026-12-20，提交 `68fee8c` `Set calibrated vision yaw gain default 945`，3 文件 `+23/−18`：`dart_params.hpp` 默认 945、`TestFiveM` 断言、`README.md`）：`host_test.exe` PASS `1535010 checks`（较初版 +1）、`hx711_port_test.exe` PASS `2193`、纯逻辑依赖检查零输出、`cmake --build --preset debug -j 1` 零错且 `app_main/launcher_hw/tunable_params/vision_aim` obj 重编（21:10），`text 257720/data 552/bss 100552`（RAM `35568 B`/FLASH `258284 B`）；最终 `DevC.elf` SHA-256 `75f91797d469a36ffc98f5215a328c9feec03f3f3eb29b7fcb6a3c47a8a61ce2`（9683272 B，21:10:39）；reviewer 轮次 2 `APPROVED`（报告 `plans/tasks/5m-vision-yaw-aim-review-r2.md`）。
+- 台架实测（2026-12-20，16 m 固定靶，BIAO→bridge `--vision-pty`→C 板 5m 初版；完整记录 `tools/dart_studio/records/20261220_16m_baseline/`）：第 1 轮写 `kVisionYawGain=+100`，`V0=0.047184 rad(2.7035°) dir=1`、`P0=81.7190 rad(13.006 rev)` → 3 步后 `V1=0.033705 rad(1.9312°)`、`P1=94.4578 rad`，`gain=ΔP/(V0−V1)=12.7388/0.013479=+945.1`（模型 `949.5·cosψ≈945` 吻合，方向正）；移靶对中后写 `+945`：正向点开峰值 `V=+1.899°`、`P=-31.063 rad` → 收敛 `V=+0.017°`、`yaw_pos≈0.38 rad`、`dir=0`、日志 `视觉瞄准: 到位 yaw=0.02deg`；反向峰值 `V=-2.165°`、`P=+35.046 rad` → `V=-0.0088°`、`yaw_pos≈0.3926 rad`、`dir=0`、`到位 yaw=-0.01deg`；两次 `fault=0`。安全项：SIGSTOP BIAO 2.5 s → `on=0 st=1 age=2378ms`、`0x12 flags=2`、`yaw_target/yaw_pos` 保持、`fault=0`，SIGCONT 后恢复 `on=1 age=88ms flags=7`；经 PTY 注入 `state=1 yaw=+0.060 rad(3.44°) direction=2` → `0x12 flags=15`（`dir_sign_mismatch`）、目标保持、`fault=0`，恢复 BIAO 后 `flags=7`。注意 `dir_sign_mismatch` 判定有 `kVisionDirDeadbandRad=2°` 死区，`|yaw|≤2°` 的错向帧不判矛盾、按 yaw 值处理（协议既定）。`orientation_yaw` 仍为 `-0.0215 rad(-1.23°)`，因靶已移到绿线交点、`yaw_pos≈0` 时 `yaw≈0`，暂不改；物理炮筒零偏仍建议补一次核对/实打。
+- 边界/状态：最终镜像（默认 945）已构建并过审但**尚未烧录**；板上为 5m 初版（默认 0）且 RAM 中 `VisionYawGain` 当前为 `+945`，重启会回 0，需烧 `68fee8c` 最终镜像固化；未实车；尚待：目标偏 ±280 mm 再捕获（可经 PTY 注入 `+0.64°` 帧模拟或物理移靶）、坏 CRC 直测（可选，5k 台架已覆盖）、`orientation_yaw`/炮筒物理零偏核对、25 m 与实车验收；仍未 push origin、未同步 `xrobot-local`、未推 `li718peizhe/feibiao`。
+- 视觉组 2026-12-20 回复核对：BIAO `yaw=-(x_target-cx)/fx + orientation_yaw` 是相对相机光轴（标定为炮筒正前方）的绝对角度偏差（左正右负、不是两帧差分），**前提是相机装在随 yaw 旋转的炮筒/发射架上，需现场转发射架确认画面跟着转**；若相机固定在底座，5m 增量步进会一路推到软限位，必须改为绝对位置控制后再用。BIAO 实际方向阈值是 `alignment_threshold_rad=0.002`（0.115° 进入）、`alignment_hold_threshold_rad=0.0045`（0.258° 保持）、稳定 1 s 才发 `direction=0`（不是 ±2°）；建议视觉组把 hold 收到约 `0.0026 rad`（0.149°）与固件 `direction==0 && |avg|≤0.15°` 判据对齐。`orientation_yaw=-0.0215 rad(-1.23°)` 必须现场重标，否则 `direction==0` 时炮筒会偏约 1.2°。`t_offset` 恒为 0 是配置 `serial.timestamp_offset: 0.0` 而非大端错误（结构体小端 packed、`timestamp_ms` 为发送时刻 `u32 LE`）；固件延迟取 `max(100 ms, t_offset+50)`，当前即 100 ms。实测噪声 std 0.0046°/峰峰 0.033°、1 px=0.00346°、15~17 Hz；25 m 靶约 57 px 面积仍够但亮度/HSV/曝光需现场调。BIAO 经 `bridge_agent --vision-pty` 实际接入已在 5k 板验证：`Dart vis on=1 st=1 yaw=0.0528 dir=1 age=29ms ok=1110 inv=0`、DartStudio 0x12 一致；BIAO 固定 always（`send_mode` 参数代码未实际使用），`direction=0` 时仍持续发 `state=1` 帧；`auto_aim_debug_mpc` 与 `run_auto_aim_debug_mpc_watchdog.sh` 会抢 `/dev/ttyACM0`，联调前必须停。台架视觉侧准备：16 m 固定靶（当前偏左 3.03°）、`serial.enable=true`、`device_name=/tmp/ttyDartVision`、`serial.debug=true`、`debug.display_mode=none`。
 
-2026-11-24 完成任务 4g：在 DartLauncher 纯逻辑层加入 Modbus RTU CRC/帧解析，新增 USART1 RS485 双站轮询和 USB CDC 监控输出；dart-fw 配置 USART1 为 9600，并绑定 `tension_uart: usart1`。源码提交 `5123b7ed38f5062f024f079f91c0c3eb1ad84d08`、修复提交 `3f2eb79e533df297bb6238e37d63561ee67dfce9`；旧 4g 备份 SHA-256 为 `C31D63EFD3B4312540FD55FBC39B6110168408C7BA2F3963C62C04F72D882B57`。
+2026-12-15 **任务 5k（视觉协议 v1.1 修订 + 电控只读视觉帧接入 + DartStudio 视觉显示）**：
+- 背景：视觉与 Linux 小电脑已上车；用户电脑不能接 C 板 USB 串口，以后只能通过小电脑上的 DartStudio 看状态。用户对视觉协议 v1.0 的评审：示例 1 `yaw` 的 `6D E0 07 3F` 实为 0.5308 rad（2.5° 精确值应为 `C2 B8 32 3D`，字面 0.04363 为 `5F B5 32 3D`）、`t_offset` `00 64` 是大端（小端 100 应为 `64 00`）、`timestamp` `00 12 34 56` 实为 1446253056 不是 1446048256、示例无 CRC；`detected` 模式与 >100 ms 超时自相矛盾；示例接收代码 `read(16)` 无帧同步；单字节 `0xA5` 帧头无 len/cmd_id/seq 且无下行回传当前 yaw。
+- 定稿 `plans/tasks/5k-vision-protocol-integration-final.md`（A 版 `5k-proposal-main.md` + planner B 版 `5k-proposal-planner.md` 合稿）。产出：
+  - 新增 `plans/vision-protocol-v1.1.md`：修正示例（有目标 2.5°：`A5 01 C2 B8 32 3D 01 00 00 12 34 56 64 00 9A 8A`；字面 0.04363 版 `A5 01 5F B5 32 3D 01 00 00 12 34 56 64 00 8F 74`；无目标：`A5 00 00 00 00 00 00 00 00 12 34 56 00 00 58 87`）、勘误表、推荐 `always` 模式 + C 板 200 ms 离线、逐字节滑窗状态机参考代码、单口共存说明、附录 v2.0 草案（双字节帧头/len/seq/下行帧待视觉组会签）；v1.0 原件与 Downloads 原件未动。
+  - 固件：新增纯逻辑 `src/vision_frame.{hpp,cpp}`（`VisionFrame`/`VisionSnapshot`/`VisionTracker`、`DecodeVisionFrame`/`EncodeVisionFrame`，校验字段边界/NaN/±π、ms 回绕、`dir_sign_mismatch` 诊断）；`host_protocol.{hpp,cpp}` 新增 `TelemetryVision=0x12` 26 B 消息（`board_ms/yaw_rad/vision_ts_ms/t_offset_ms/age_ms/rx_ok/rx_invalid/rx_crc_errors/flags/state/direction/distance_mode`），`TelemetryFast` 103 B / `TelemetryEvent` 50 B 长度不变，只复用 `safety_flags` bit8=vision_online / bit9=vision_has_target；`HostFrameParser` 增孤立 0xA5 提前重同步；`host_port` 消费 `Result::Vision` 并以 100 ms 心跳 + 新帧 ≥50 ms（最高 20 Hz）推送 0x12；`launcher_hw` 置 `safety_flags` 视觉位并在非静音 `OnMonitor()` 增 `Dart vis on= st= yaw=(deg) dir= dist= toff= age= ok= inv=` 行；`test/host_test.cpp` 增 `TestFiveK()`；`README.md` 同步；新增 `tools/fake_vision.py`（`--selftest`/`--dry-run`/`--port`/`--fps`/`--send-mode`/`--wave`/`--inject-noise`/键盘交互）。
+  - DartStudio：`protocol.py` 增 `TELEMETRY_VISION=0x12`、`build/decode_vision_frame`、`decode_telemetry_vision`；`server.py` 广播 `telemetry_vision`（含 yaw_deg/方向/距离名）；`bridge_agent.py` 增可选 `--vision-pty`（默认关闭；独占 `/dev/ttyACM0`，给视觉进程建 PTY，对视觉 `0xA5` 帧与 Studio `0xAA 0x55` 帧用同一写锁整帧原子写入）；`web/index.html` 顶栏 `VIS` 状态胶囊 + 「实时遥测」页视觉输入卡片 + 示波器「视觉 / Yaw」预设；补齐 `test_protocol.py`/`test_sessions.py` 视觉用例。
+- 验证：`host_test.exe` PASS `1534902 checks`（5k 前 1534837，+65，含 TestFiveK）、`hx711_port_test.exe` PASS `2193`、纯逻辑依赖检查零输出；固件 `cmake --build --preset debug -j 1` 零错、新增代码零警告，`app_main.cpp.obj`/`host_protocol.cpp.obj`/`vision_frame.cpp.obj`/`host_port.cpp.obj`/`launcher_hw.cpp.obj` 重编，RAM `35448 B`（`27.04%`）/ FLASH `254420 B`（`24.26%`），`DevC.elf` SHA-256 `98b86904280d6b7d5553cf6aab3848bfdf8f29335a2562512bb8d1b407692141`；DartStudio unittest `18 tests OK`，`scope.js` 与内联 JS `node --check` 通过；`fake_vision.py --selftest` 返回 0、`--dry-run` 首帧与 v1.1 示例 1 逐字节一致；reviewer 第 1 轮 `APPROVED`（含独立复跑）。
+- 边界：仅只读接入；不改 16 B 上行格式、不做下行、不接入 yaw 闭环/安全状态机；固件改动已于 2026-12-19 在模块仓库本地提交为 checkpoint `c0efe56`（`snapshot/local-working-copy`，未 push origin、未同步 `xrobot-local`）。2026-12-19 用户在小电脑上抓取的 `/dev/ttyACM0` 串口日志含 `Dart vis on=0 st=0 yaw=0.0000(0.00deg) dir=0 dist=0 toff=0 age=65535ms ok=0 inv=0`，确认板上已是 5k 镜像（5k 含 5j 全部改动）；当时 `mode=0 fault=遥控器离线 darts=4 home=0/0/0/0 latch=0`、`yaw span=0.000rev`、视觉未发帧（age 65535 ms）、右拉力 `raw=0 age≈2062 s` 无更新、RS485 双站 `new=1` 且 `err=3`。视觉侧已交接出去：同日把 DartStudio 5k 版、`tools/fake_vision.py`、`plans/vision-protocol-v1.1.md`、5k 三份任务文档与整个模块源码推到 `li718peizhe/feibiao` main（`02e0f68`、`f33cc9e`、`dc2ba04`、`c6f1689`）；2026-12-19 起主对话只负责嵌入式工程（视觉任务与全部上位机相关代码归视觉组维护，已全部上传到 feibiao）。
+- 状态：代码/测试/构建/审查完成，待台架/上车实测（`fake_vision.py` + DartStudio `VIS` 胶囊/卡片/示波器、停发约 200 ms 变离线、坏帧后自恢复；真实视觉 `always` 模式经 `--vision-pty` 接入后核对 `yaw/t_offset/rx_ok/rx_crc_errors/dir_sign_mismatch` 与视觉 `[TX]` 日志一致）。
+
+2026-12-15 **任务 5j（四发半自动/连发换弹闭环 + 故障/超时蜂鸣器报警）**：
+- 定稿 `plans/tasks/5j-four-dart-reload-closure-final.md`（A 版 `5j-proposal-main.md` + planner B 版 `5j-proposal-planner.md` 合稿）。根因：四发满装第 1、2 发用发射座/磁铁预持镖；第 2 发后首次去右镖座取第 3 发，`launch_sequence.cpp` 6 处自动摆臂步骤仍用 `kArmTimeout=3 s`，实车爬坡+静摩擦触发 `步骤超时`，`Fail()` 覆写步骤名且断力后摆臂重力下坠（19:00:33 日志 `darts=2, latch=2, arm=13.10°, fault=步骤超时`）。
+- 实施：全部 7 处 `Action::Arm` 步骤统一 `kFetchArmTimeout=6 s`（`kArmTimeout` 常量不动，保持既有断言）；`ExpandLoad()` 取镖后直回 `+2.5°` 并区分 `"取镖：摆回 +2.5°"`；新增 `FaultStep()` 与 `ClearReloadState()`，`Fail()` 留存原步骤名，`CommandLoad()` 置 `cocking_` 供 `Settlement` 不中途取消；`ModeLogic`/`MatchFlow` 新增自动档拨轮负向 2 s `reset_inventory`（`Takeover()`/`AutoHomeStart()` 隔离）；新增纯逻辑 `src/buzzer_pattern.{hpp,cpp}`，`LauncherHardware`/`DartLauncher` 增加 `LibXR::PWM& buzzer_pwm` 接入 `pwm_tim4_ch3`，故障非阻塞间歇鸣叫（`1500 Hz`/`0.005F`/`200 ms` 响/`300 ms` 停，`ever_ready_` 门控避免台架离线长鸣），故障上升沿打 3 条 `<64 B` 日志（故障/失败步/`d/l/a/tg/st/t`）并在监控打印 `Dart fail_step=`；`launcher_hw.cpp` 接入不断电重置 4 发（`ResetFull()+ClearReloadState()`）、3c `auto_cock` 在 `!Seated && darts>0` 调 `CommandLoad()`、`prepare_request`/`salvo` 补齐空弹与门控告警；`artisans_dart.yaml` 增加 `buzzer_pwm: pwm_tim4_ch3`，`User/xrobot_main.hpp` 离线生成（digest `7c33493b3492bc2246e237c7d4d3ca5e522d9183430f2d38875a0092b1d9f150`，`xrobot.lock` 未改）；`README.md` 同步四发操作、蜂鸣器、重置手势、6 s 超时与 3c 说明。
+- 验证：`host_test.exe` PASS `1534837 checks`（`-Wall -Wextra -Werror`）、`hx711_port_test.exe` PASS `2193`、纯逻辑依赖检查零输出；固件 `cmake --build --preset debug -j 1` 零错，RAM `35400 B`（`27.01%`）/ FLASH `252692 B`（`24.10%`），`app_main.cpp.obj` 及全部改动对象重编；`DevC.elf` SHA-256 `82106ef60215125638b1e81c217acbc1d19ab9a2078ef522659c1c2a43f39522`；reviewer 第 1 轮 `APPROVED`（含独立复跑）。
+- 状态：代码/测试/构建已完成，用户 2026-12-19 确认已烧录，待实车验收；重点看第 3/4 发不再 3 s 超时、故障蜂鸣器与 `fail_step`、自动档拨轮向下 2 s 重置 4 发。
+
+2026-12-14 **任务 5i（推杆 PWM 换口到第 1 列 C1 / TIM1_CH1）**：
+- 定稿 `plans/tasks/5i-crank-pwm-tim1-ch1-final.md`。`artisans_dart.yaml` 的 `crank_pwm` 由 `pwm_tim8_ch3` 改为 `pwm_tim1_ch1`（C1/PE9，与电磁铁共用 TIM1，锁止仍独占 TIM8），保持 `kCrankPulseRetracted=2500 µs`；`MagnetPort` 增加 `configure_pwm` 参数消除 TIM1 重复 `SetConfig`；`User/xrobot_main.hpp` 离线生成（digest `a6994d6c94a6c83e2a29ab01fe97a48616a4ab102414778e49c6a3c97c0f687b`，`xrobot.lock` 未改）。当轮主机测试 `1534764 checks PASS`、纯逻辑依赖零输出、固件构建通过，`reviewer` `APPROVED`；当轮 ELF `ce6c51e1...` 已被 5j 镜像取代。待实车确认推杆 C1 接线后无抽搐。
+
+2026-12-14 **任务 5h（重启后锁止未知解耦与按需补回零）**：
+- 定稿 `plans/tasks/5h-restart-latch-probe-home-final.md` 经用户确认后由主对话在 `dart-fw/Modules/local/DartLauncher` 增量实施（未跑 `xrobot setup --update`）：`LaunchSequence` 新增独立 `CommandProbe()` / `Probing()`，`probing_ || decocking_` 仅要求 `slider_homed` 放行，独立探测判 `Released` 时先开爪再以 `kLoadRiseSpeed` 慢升回停靠位不自动上膛；`LauncherHardware::Cock()` 按退膛 / 独立探测 / 上膛分级校验并输出缺失轴简码与 `latch` 状态；`StartHome(Aim)` 及 4k 联动回零改为补回零优先（仅补未回零轴/组，全已回零时保留整组重回零）；`MatchFlow`、`SliderMustHold`、`FireBlocker` 红线不变。
+- 离线验证：主机测试 `1534764 checks PASS`（`-Wall -Wextra -Werror`，含 `TestFiveH()` 及回零后退放开电流上限单测），纯逻辑依赖检查零输出；固件 `cmake --build --preset debug -j 1` 通过且确认 `app_main.cpp.obj` / `motor_axis.cpp.obj` 重编，RAM `26.97%`（`35344 B`）/ FLASH `23.57%`（`247140 B`）；`reviewer` 轮次 1 独立审查 `APPROVED`（5h 镜像 SHA-256 `021968c18fdbe83e8fc1d75a873591f4dd084d80e7c6c326f2cb3a33f7c3fc4e`）。随后已按用户确认将 `launcher_hw.cpp` 开机库存切回四发 `ResetFull()`，并修复 `MotorAxis` 在 `HomeState::Retreating` 后退阶段放开电流上限至 `config_.current_limit`（`pitch` 为 `1738`，寻端 `Seeking` 顶挡块仍保持 `869`），5h 当轮后续 `build/debug/DevC.elf` SHA-256 为 `8baa5028fb15c7e8789d4ee4c003c7587d4456e5fac8f24f5318917f454d242f`。适配层与实车退让待验收。
+
+2026-12-11 **5f / 5g 交接补记**：
+- **5f 仅舵机防抽搐修复**：`Cancel()` / `Fail()` 冻结推杆估计位置；硬件 `StopMotors()` 与非流程运行状态下的输出使能下降沿冻结锁止、推杆及原始脉宽目标，不改写 `latch_state`；普通流程的无力暂停保留原目标以支持恢复。`ServoPort` 新增 `configure_pwm`，推杆跳过共用 TIM8 重复配置，未标定锁止首次唤醒也不再重配 TIM8。reviewer 轮次 1 为 `APPROVED`，当轮主机测试 `1534708 checks PASS`、固件构建通过且 `app_main.cpp.obj` 重编；当轮 ELF SHA-256 为 `645a719c2ca88deba55caf36b219fee1d6d959e54dcbf8617ec9cfa926601d09`。
+- **6020 堵转放宽已撤回**：试用 `1.6 A / 3.5 s` 后，大惯量反向小杆量模型峰值达到 `4.79 × rate`，未通过原动态回归；未保留放宽后的参数或放松后的断言。当前仍为凉态 `1.2 A`、堵转计时 `2.0 s`、`50–65 °C` 降额至 `0.85 A`。因此不能将 5f 记为已解决 6020 推不动。
+- **5g 半自动全流程**：用户确认“一次准备，逐次手动发射，发射后自动换弹上膛”，并授权主对话直接修改发射/控制状态机。新增 `prepare_request`、双目标自动归零协调及 `CommandFireAndReload()`：准备只归零上膛不发射；每次发射后有余镖则自动装下一发并锁止回位，等待下一次手势；最后一发打完正常空闲。保留左拨杆中→下全自动连发，比赛接管仍走原 `CommandSalvo(1)`。当轮主机测试 `1534740 checks PASS`（`-Wall -Wextra -Werror`），纯逻辑依赖检查无匹配；固件 `-j 1` 构建通过，`app_main.cpp.obj` 已重编，RAM `26.97%` / FLASH `23.31%`，当轮 ELF SHA-256 为 `23958f26d1c4e780b0a6690184e5f6345d77a87e0d4ab730020b587e963a7c75`。本会话无 5g 独立复审、烧录成功或实车通过记录。
+- **操作手势（5g）**：右拨杆上、左拨杆中，拨轮正向推到底保持 2 s 后松开 → 未回零的轴按瞄准（pitch + yaw）→滑块顺序回零 → 上膛后停在 `latch=1 / step=空闲`；左拨杆每次中→上只发一发，拨回中等待自动换弹上膛完成，再中→上。切右拨杆中取消；切下在普通流程中暂停，取镖试运行/特定预取状态会取消，放镖释放窗口中断恢复仍按原规则报 `ReleaseInterrupted`。不能概括为所有无力路径都取消或都清除舵机目标。
+- **库存与当前文件的差异（本次只读核查）**：本会话用户确认的 5g 目标是四发 `ResetFull()`（发射座、磁铁、右镖座、左镖座各一发）。但写交接时发现当前模块 HEAD 已为 `32a5016`（`Fix three-dart startup inventory`），`launcher_hw.cpp` 实际调用 `ResetSeatedHolders()`：发射座 + 左右镖座共三发，磁铁空；仍有 5d/标定/5f/5g 未提交改动。当时磁盘 `build/debug/DevC.elf` SHA-256 为 `f01b5f4ebddfbf214b84be7e02b3038e7f4a5f47e553b5fb74b0436bf868ffda`，已不同于上述当轮验证镜像；此次未重建、未确认该新镜像与源码对应关系。接手先核对这项后续变更来源及实际摆镖布局，不将旧四发说明直接套用于当前三发默认值。
+- **工作副本边界**：本轮改动在 `dart-fw/Modules/local/DartLauncher`，未确认同步回 `xrobot-local/DartLauncher`。保留现有未提交改动；同步方案核对前不要运行 `xrobot setup --update local/DartLauncher`。构建统一 `cmake --build --preset debug -j 1`，影响模块尺寸时必须确认 `app_main.cpp.obj` 同步重编。
+
+2026-12-02 ~ 12-05 现场状态确认与**任务 5e（皮筋稳定性/衰老后台自动采集、在线标定调参与 `Dart shot` 拉力快照）**规划定稿：
+- **硬件与口径确认**：继电器 `IN` 线已修好；RS485 左站（`addr=2`）已通信正常，双站 `raw → N` 换算方向与系数（左零点 `-5`、右零点 `-4`、斜率 `2.06 N/raw`）已确认正确；确认固件中 `pitch` 丝杠轴即为调节皮筋松紧（预紧）的轴；DartStudio 3D 孪生 yaw 方向暂不修复，优先推进皮筋稳定性与衰竭监测。
+- **任务 5e 定稿**（`plans/tasks/5e-rubber-stability-monitoring-final.md`，状态：已规划）：完成 A/B 双方案独立评审并合成定稿——固件新增 8 项在线调参（`ParamId 37..44`：左右零点/斜率、`kRubberRefF1/F2`、`kRubberMaxHoldSec`、`kRubberAgingWarnPct`，`host_port.cpp` 参数缓冲扩至 64）、`ShotRecord` 补齐三点拉力快照（蓄力前 $F_1$、锁止瞬间力、解锁前力 $F$ 及有效位掩码）与 `TelemetryEvent` 尾部兼容扩展（50→62 B）、串口 `Dart shot` 追加三点拉力打印；DartStudio 新增 `rubber_monitor.py` 后台自动落盘（`shots.jsonl`、`holds.jsonl` 含 3 帧防抖与离开锁止 10 s 恢复尾迹、`param_changes.jsonl`，每条关联调参快照，回放模式只读不写盘）与右侧「皮筋分析」标签页（松弛叠加曲线、循环衰减趋势表、阶段 B 中值建议力 $F_{\text{target}}=(F+F_2)/2$、「空载归零」快捷按钮与 UTF-8 BOM CSV 下载）。严禁将拉力接入发射/安全控制闭环，不修改 `twin.py`。待用户确认是否直接按 5e 定稿开工（或顺带将 `pitch` 位置微调接入上位机）。
+
+2026-11-30 ~ 12-01 完成**任务 5d（DartStudio 上位机控制 6020 角度与舵机脉宽）**与**换弹机构重装标定**：
+- **任务 5d**：沿用 `0xAA 0x55` 协议新增 `0x40 ActuatorCmd` / `0x41 ActuatorAck` / `0x42 ActuatorReleaseAll`，`TelemetryFast` 向后兼容扩展至 103 B（尾追加 `lock_pulse_us`、`crank_pulse_us`、`arm_target_rad`、`arm_raw`、`actuator_lease_mask`、`actuator_flags`，兼容旧 91 B 录包）；新增纯逻辑 `src/actuator_control.{hpp,cpp}` 实现全局准入（仅 `R=M` 手动 + 遥控在线 + 无故障空闲）、越界拒绝（`OutOfRange`，容忍 `float32` 边界 `1e-5 rad` 舍入误差）、锁止开锁硬门控（`LockOpenAllowed && !SliderMustHold`）与遥控器无条件抢占/3 s 心跳超时自动释放；`ServoRamp::AngleFromPulseUs` 与 `ServoPort::SetTargetPulseUs` 支持标定舵机平滑限速，推杆未标定模式走原始脉宽斜坡且严禁重配共用 TIM8；DartStudio 右侧新增「执行器控制」标签页（摆臂角度控制、推杆脉宽控制+标定抓拍便签、默认折叠的锁止控制+`confirmDlg` 二次确认、`Space` 键一键释放、WS 断开自动释放）。已完成第 2 轮复审全部 3 处收尾项清理，离线验证全绿。
+- **换弹机构重装与标定**：重新开启 `kArmInstalled=true`、`kCrankInstalled=true`、`kCrankServoCalibrated=true`（`kReloadInstalled=true`）。摆臂 `kArmMax` 由 `50°` 放宽至 `52°`、`kFetchLeft=-37.92°`、`kFetchRight=46.7°`，自动装填放镖角统一改为 `+2.5°`（`launch_sequence.cpp`）；推杆舵盘重装后方向反转为 `kCrankServoDirection=-1`（脉宽变小 = 往下探，`kCrankRawPulseMin=500 µs` 防 `<500 µs` 解码失锁乱转），实测回填 `kCrankPulseRetracted=2500 µs`、`kCrankPulseFetchLeft=1522 µs`、`kCrankPulseFetchRight=1463 µs`、`kCrankPulseSeat=1575 µs`；装填滑块高度更新为 `kLoadPosition=-0.15760 m`（实测左 `-0.1583 m`、右 `-0.1569 m`）。继电器 `DC+` 误接 I2C 脚已改回 8 针口第 4 针 3.3 V，`IN` 信号线疑似断芯待更换复核。
+
+2026-11-26 完成任务 5c（C 板直改 RS485 拉力变送器配置，经两轮审查 `APPROVED`）并完成实机排障验证：固件新增 Modbus `0x03`/`0x06` 与 `C4 3B A9 56` 改波特率帧（严禁且未实现改站号）、Host 协议 `0x30~0x33`、`TensionPort` 异步配置邮箱与自适应波特率探测/3 轮混速恢复，DartStudio 新增右侧「RS485配置」标签页。实机首次烧录曾因增量构建遗漏 `app_main.cpp.obj`（旧 5b 的 `sizeof(DartLauncher)` 少 56 B 导致构造越界踩坏 `.bss` 中 `Referee` 指针）引发开机 `HardFault` 与 USB 串口无响应；同时修复了 `TensionPort` 构造期重复 `SetConfig`、启动探测顺序改为先 9600 后 115200，并在 `LibXR` `stm32_uart.cpp` `SetRxDMA` 重启 DMA 前补清残留 `ORE/FE/NE/PE` 标志。重建烧录后 OpenOCD 确认零 Fault，USB `COM46` 秒连，`0x30→0x32` 实测读出总线 9600 bps、右站（`addr=1`）在线（`decimal_point=1, ad_speed=0, filter=2, zero_track=0, raw=-6`），左站（`addr=2`）当前离线待查接线/供电。
+
+2026-11-25~26 完成任务 4k、5a、5b：4k 实现瞄准回零联动滑块回零；5a/5b 落地 DartStudio 上位机（`tools/dart_studio/`，HTTP `8760` + WS `8761`），支持 USB CDC 二进制遥测、运行时安全门控调参、四路示波器与嵌入式 MuJoCo 3D 数字孪生（单测 `10/10 OK`）。实车联调发现 `tools/dart_studio/twin.py` 中 `compute_yaw_slide` 符号与实车相反（实车 yaw 双端校准为先向右到底→向左到底→由左向右回中，MuJoCo 渲染左右相反），待将加号改为减号并更新 `test_twin.py`。
+
+2026-11-24 完成任务 4j：启用 `kYawInstalled=true`（CAN2、C610 电调 ID 2、反馈 `0x202`），实现双端接触寻端→自动退离→算术中点回中与 4f 自动回零集成，实测 `span=43.375rev`，并将 `kYawCenterSpeed` 调为 `6000 rpm`、`kManualYawSpeed` 为 `4800 rpm`、`kYawPos.kp` 为 `0.06` 消除回中超调。
+
+2026-11-24 完成任务 4i：临时关闭 `kArmInstalled=false` 与 `kCrankInstalled=false`（`kReloadInstalled=false`），解除换弹机构拆除后的离线阻断；保持 `kMagnetInstalled=true` 及历史标定值不变。
+
+2026-11-24 完成任务 4g：新增 USART1 RS485 双站 Modbus RTU 轮询与 USB CDC 监控输出，USART1 设为 9600 并绑定 `tension_uart: usart1`。
 
 | 对象 | 状态 |
 |---|---|
-| `xrobot-local/DartLauncher/` | 主线 `codex/apply-load-position-calibration` HEAD `e17b490e8ffbefedc08c96d8d74396ba257487de`；隔离工作区 `auto/4j-yaw-m2006` 提交 `17566ccb17c63534685de8999f083feebe27a2f4`（待回并 4j 实车提速/防超调调参） |
-| `dart-fw/` | 分支 `dart-launcher`，HEAD `fa0838b6b405db715d3be8eb552784da49f3cc35`；`Modules/local/DartLauncher` 含 4j 最新实测改动（未提交，主机 `PASS: 1533678 checks`），`artisans_dart.yaml` 配置 `yaw_motor` 为 `can2`/ID 2（`514`），USART1=9600，绑定 `tension_uart: usart1` |
-| 固件 4j（板上已验证） | `build/debug/DevC.elf` SHA-256 `f9ed1a66c3dc7da9c08b864cdc94ce4caf3f257fa2120f744d5a8ff8346efc51`；已烧录实车验证双端寻端回中无超调通过；4i 备份 `build/DevC-before-4j.elf`（`8,295,152` B），4g 备份 `build/DevC-3f2eb79-before-4i.elf`（`C31D63EF...`） |
-| 只读 SWD 追踪 | `plans/tasks/3p-arm-trace.py` 绑定 3u ELF（SHA-256 `765DA104…FA68`）；32 项地址/字段与哈希、语法、帮助入口、布局有效/无效签名和 21 列样本解码检查通过。当前 build/debug ELF 为 4f（`7A2D2584…367A44D`），追踪绑定未更新，新镜像不能直接使用旧绑定 |
+| `dart-fw/` | 分支 `dart-launcher`，HEAD `e4f6f98`（`chore: checkpoint current board working tree`，含 4j/4k/5a/5b/5c 全部改动） |
+| `dart-fw/Modules/local/DartLauncher` | 2026-12-20 深夜核查：分支 `snapshot/local-working-copy`，HEAD `c9d8eb7`（`Tune reload placement height and arm load angle`，4 文件 `+23/−22`；前序 `68fee8c` 默认增益 945、`51cc93e` 5m 初版、`c0efe56` 5d–5k），工作区干净；**只在本地提交、未 push origin、未同步 `xrobot-local`**，5m/5n 改动尚未推到 `li718peizhe/feibiao`。基线仍为 `32a5016`。 |
+| `dart-fw/Middlewares/Third_Party/LibXR` | 分支 `snapshot/local-working-copy`，HEAD `25ed6f7b`（`fix(stm32): clear stale UART errors before RX DMA restart`） |
+| `tools/dart_studio/` | 上位机（2026-12-19 已把 5k 版全部 13 个文件推到 `li718peizhe/feibiao` main `02e0f68`，与本机逐文件 SHA256 一致；`tools/fake_vision.py` 在 `f33cc9e`），启动命令 `.\.venv\Scripts\python.exe -m tools.dart_studio.server`；含 5d「执行器控制」面板、103 B 遥测兼容与 5k 视觉 `TelemetryVision 0x12` / 顶栏 `VIS` 胶囊 / 视觉卡片 / 示波器「视觉 / Yaw」/ `bridge_agent --vision-pty`；`unittest` 18/18 通过，内联 JS `node --check` 通过 |
+| 当前磁盘/板上固件（2026-12-20 深夜） | 磁盘 `build/debug/DevC.elf` SHA-256 `f0934f80aec50b4e72a6e9192b6e099d0e975232c885c1037e0ba2fad4587eb3`（9683932 B，22:21:55，提交 `c9d8eb7` 的 5n 热修镜像，含 5m 默认增益 945、`kLoadPosition=-0.15820 m`、`kLoadAngle=+2.2°`；同版 `DevC.bin` 258284 B）。**板上已烧录该 5n 镜像**（`adapter speed 100` + `init; halt; flash write_image erase DevC.bin 0x08000000; verify_image …; reset run`，verify 258284 字节成功），待四发复测。历史：5m 阶段 5 `75f91797…`（未烧）、5m 初版 `306dec1b…`/`0f2fa825…`、5k `98b86904…2141`、5j `82106ef6…f39522`、5i `ce6c51e1…6dfd787`、5g `23958f26…963a7c75`、5d `c711d8a5…5709504d`。 |
+| 只读 SWD 追踪 | 历史绑定与验证见 `plans/tasks/3p-arm-trace.py` 及相应任务记录；当前磁盘 ELF 已更新，使用前必须按当前镜像重新核对绑定哈希和地址，不能沿用旧绑定 |
 | 板上验证记录 | 用户确认参数版两侧自动取镖吸牢、无碰撞，两侧手动待命合适、稳定；4a 独立自动装填现场初步通过；4c 自动流程取镖偏高、未取到，手动拨轮触发取镖正常；4d 待现场验证。本轮未新增日志或分侧重复次数 |
 | 其他备份 | `build/DevC-dbfea3a-before-3u.elf`（板上 3s，SHA-256 `C4BFBB04…B2985`）、`build/DevC-0323ca8-before-3s.elf`（3r，SHA-256 `25BA30E3…EEF25`）、`DevC-be9af19.elf`（3q2）、`DevC-2cc1764.elf`（3p 最终版）、`DevC-3l.elf`（11-11 磁铁台架版，不接 6020 时可用）、`DevC-3j.elf`；更早的见旧交接 |
 | Referee 模块 | `dart-fw/Modules/QDU-Robomaster/Referee` 是独立克隆，带 3c 本地补丁（改了 `Referee.hpp`、`RefereeTypes.hpp`、`tests/types_test.cpp`），保留不清理。重新克隆会丢，丢了用 `git apply xrobot-local/DartLauncher/patches/QDU-Referee-3c.patch` 打回，不打 `referee_port.cpp` 编不过 |
 
+回退基线（2026-11-26）：`dart-fw` 为 `e4f6f98`，DartLauncher 源仓与构建副本均为 `ced758f`。外层提交不会回退这个独立模块；`dart-fw/xrobot.lock` 仍锁定 `e17b490`，单按锁文件恢复会选旧模块。
+
+**2026-11-26 代码审阅修复与验证**
+
+| 已修复项 | 回归验证 |
+|---|---|
+| ② 同秒录包覆盖 | 固定时钟，连续开始、停止两次录包；生成两个不同文件，两段内容均完整保留。 |
+| ④ 桥接误报已连接 | 本机回环测试依次验证连接中、对端不可达、握手成功、对端断开时的状态。 |
+| ⑤ 网页写死 WebSocket 端口 | 网页使用服务实际绑定的端口；测试通过非默认端口连接正式服务并收到响应。 |
+| ⑥ 仿真测试依赖个人 CAD 路径 | 现成模型测试缺少 XML 时直接报错，不再隐式重建；原始 CAD 检查移至 `simulation/test_cad_export.py`，通过 `DART_EXPORT_DIR` 显式指定资料。 |
+
+本轮代码验证：DartStudio 13 项全部通过；仿真 21 项中 19 项通过，2 项原始 CAD 检查因未指定 `DART_EXPORT_DIR` 跳过。未连接实机。改动位于 `tools/dart_studio/` 和 `simulation/`，均不在 Git 仓内，未创建提交。审阅项 ① 的模块锁仍未同步（见上方回退基线）；③ 固件 CI 未改动。
+
 | 机构 | 现状 |
 |---|---|
 | 滑块（2×M3508）和锁止（PM60S） | 车上稳定：回零、探测、找底上膛、锁止确认、空发、退膛都测过，底约 −317 mm |
-| pitch（M3508 + 丝杠） | 车上可用：回零顶上端挡块、软限位 95 / −75 mm、松手就地保持；从低位回零没验证，`pi` 和俯仰角的对应没标定 |
-| 摆臂（GM6020） | 用户确认 3u 修复后颤动已解决。本轮左 −36.16°～−36.11°、右 +36.04° 持镖松手保持稳定，用户确认两侧为刚好的安全距离；软限位减速待专项现场反馈。主机双向低速、保持、软限位、堵转和 MoveTo 回归通过 |
-| 推杆（TD-8130MG） | 已标定（3q）：收起 1325 µs，左取镖位 2288 µs，右取镖位 2395 µs；当前放镖位 2150 µs（约 1.94386 rad），4a 烧录后用户反馈自动装填大概没问题；实际推到底与继电器先后仍待专项记录 |
-| 磁铁（CNMYE1-P25/29K + 继电器） | 11-11 台架通过；断电吸持、通电放开，每次通电最多 3 s |
-| 自动取镖试运行 | 参数版烧录后，用户确认左右两侧均吸牢、无碰撞，手动摆到两侧待命位均间隙合适、保持稳定；4c 用户反馈手动拨轮触发取镖正常。未统计分侧成功率；同一正向拨轮手势在持镖时转为独立装填 |
-| 自动换弹 | 已启用（`kLoadCalibrated=true`）：4f 已软件收口，改为预取低位保持至第一发出膛等待后慢抬、一次自动启动含自动归零（瞄准→滑块）及两发连续发射；待烧录并按 4f 清单现场验证 |
+| pitch（M3508 + 丝杠，皮筋预紧轴） | 车上可用，**即为调节皮筋松紧（预紧）的丝杠轴**：回零顶上端挡块、软限位 95 / −75 mm、松手就地保持；从低位回零没验证 |
+| 摆臂（GM6020） | 2026-11-30 重装启用（`kArmInstalled=true`）：`kArmMax` 放宽至 `52°`（`kArmMin=-45°`），`kFetchLeft=-37.92°`、`kFetchRight=46.7°`，自动装填放镖角统一 `+2.5°`；已接入 DartStudio 5d 角度控制与实时 `raw` 回显；5j 起全部 `Action::Arm` 步骤超时统一为 6 s，故障/超时非阻塞蜂鸣器 + `fail_step` 日志，待实车验收 |
+| 推杆（TD-8130MG） | 2026-11-30 重装舵盘后反向标定（`kCrankInstalled=true`、`kCrankServoCalibrated=true`、`kCrankServoDirection=-1`，脉宽变小 = 下探）：收起 `2500 µs`、左取镖 `1522 µs`、右取镖 `1463 µs`、装填放镖 `1575 µs`；原始下限 `500 µs`；2026-12-15 任务 5i 已将信号线换至 PWM 第 1 列 C1（`pwm_tim1_ch1`/PE9），与电磁铁共用 TIM1，待实车确认无抽搐 |
+| 磁铁（CNMYE1-P25/29K + 继电器） | 断电吸持、通电放开（每次最长 3 s）；2026-12-02 确认继电器已修好可用 |
+| 自动取镖试运行 | 2026-11-30 已更新左右取镖位（`-37.92°/1522 µs`、`+46.7°/1463 µs`），同一正向拨轮手势在持镖时转为独立装填 |
+| 自动换弹 | 已启用（`kReloadInstalled=true`）：装填滑块 `-0.15760 m`、放镖角 `+2.5°`、推杆 `1575 µs`；5g 已接入手动逐发后自动换弹上膛。5j 起补齐四发半自动/全自动闭环：全部摆臂步骤 6 s 超时、不断电重置 4 发（自动档拨轮下 2 s）、3c `auto_cock→CommandLoad`、故障蜂鸣器与 `fail_step` 日志；已随 5k 镜像上板，待实车验收 |
 | 独立自动装填（4a） | 用户反馈“现在自动装填大概没问题了”，现场初步通过。手动装弹组第一次正向拨轮 2 s 取一发，举着镖时再次触发则装填；左取镖后回 +2.0°、右取镖后回 +1.5°，2150 µs 下放后等待 0.6 s 再通电，随后收杆、找底锁止确认和回位，不发射、不预取。分侧重复成功率、落点与时序待专项记录 |
 | 装填标定读数 | 15:57:18–21：左/右滑块 −197.52/−196.88 mm、`slider=-0.19720 m`、`crank=1830 µs/1.19059 rad`、raw 1949～1950、`home=1/1`、`latch=2`，无故障；释放及收杆由用户确认，该段未新增日志。15:14 左待命、15:15 右待命的连续日志均为收杆 1325 µs、无故障、转速 0、`stall=0` |
 | 单发 | 10-22 带镖实打约 23 m（3i），之后没再打；推杆标定以后，发射不再被“推杆没有收起”拦下 |
 | 3j 发射记录、3c 比赛流程 | 代码在现在的固件里，都没上车验证 |
-| 拉力传感器（4g 已完成） | 两台称重变送器站号为**左 2、右 1**，9600-8-N-1，经 EKT010 接 USART1 PA9/PB7；4g 固件已烧录，USB CDC 已现场观察到左右 `raw` 持续更新、`n` 递增、`err` 正常、`age` 约 4–77 ms；当前 raw 为原始值，力值标定与发射距离判断后续处理 |
-| yaw（M2006）、视觉 | 都没接；视觉协议 v1.0 在 `plans/vision-protocol-v1.0-20261031.md`，接入时间用户定 |
+| 拉力传感器（4g/5c 已上板） | 两台称重变送器站号为**左 2、右 1**，经 EKT010 接 USART1 PA9/PB7；2026-12-02 确认双站均已正常通信且 `raw → N` 换算方向与系数正确；待 5e 上板接入在线调参与后台松弛/衰减采集，并完成 80 Hz + 115200 迁移复核 |
+| yaw（M2006）、视觉 | yaw 已接线启用并完成 4j 双端寻端回中实车验证（CAN2 0x202，`span=43.375rev`）；**视觉与小电脑已上车（5k 只读接入）**：C 板 USB CDC 单口滑窗解复用 `0xA5` 16 B 视觉帧 → `VisionTracker` → `TelemetryVision 0x12` → DartStudio `VIS` 胶囊/视觉卡片/示波器，200 ms 无帧判离线；协议修订 `plans/vision-protocol-v1.1.md`（always 模式 + 200 ms 离线 + 滑窗状态机 + v2.0 附录）；**5m 视觉 yaw 步进闭环瞄准已实现并台架验证（初版 `51cc93e`、阶段 5 默认值固化 `68fee8c`）**：停稳 100 ms 后等 `Clamp(t_offset+50,100,400)` ms 采 3 新帧平均，每步 ≤3° 视觉、最多 3 次，`RampTo` 限速，`direction==0 && |avg|≤0.15°` 判到位，离线/无目标/符号矛盾保持不故障；16 m 固定靶实测 `gain=+945.1`（对中后写 `+945` 左右两次收敛 ≤0.02°、到位、无故障），默认值已回写 `945`（最终镜像待烧录）；`orientation_yaw` 仍 -1.23° 未改、物理炮筒零偏与 25 m/实车验收待补 |
 
-装配开关（`src/dart_params.hpp`）：`kSliderInstalled`、`kPitchInstalled`、`kArmInstalled`、`kCrankInstalled`、`kCrankServoCalibrated`、`kMagnetInstalled`、`kLockServoCalibrated`、`kCockEnabled`、`kAutoEnabled`、`kLoadCalibrated` 为 true，`kReloadInstalled` 为 true；`kYawInstalled=false`，`kMagnetRelayActiveHigh=false`。
+装配开关（`src/dart_params.hpp`）：`kSliderInstalled`、`kPitchInstalled`、`kYawInstalled`、`kArmInstalled`、`kCrankInstalled`、`kMagnetInstalled`、`kCrankServoCalibrated`、`kLockServoCalibrated`、`kCockEnabled`、`kAutoEnabled`、`kLoadCalibrated`、`kReloadInstalled` 全部为 `true`；`kMagnetRelayActiveHigh=false`。
 
 机械历史确认：放镖留有间隙，通电释放后飞镖下落卡座，早期手动近 0° 验证断电留座、收杆不带起；独立自动装填当前为左取镖后 +2.0°、右取镖后 +1.5°，推杆 2150 µs，下放到位后等待 0.6 s 再通电。4a 烧录后用户反馈自动装填大概没问题；分侧落点、重复成功率及推杆到底与继电器先后待专项记录，左右取镖下探与 36.16° 待命角沿用。编译烧录证据见 `plans/tasks/4a-right-load-arm-one-half-degree.md`，完整装填恢复证据在 3z，2150 µs 修正证据在 3v，早期读数保留在 3r。
 
 已知遗留：
 - 摆臂手动操作（3q 的自动流程绕开了）：镖座松手保持电流常常正好卡在 1.2 A，堵转保护 2 s 后触发，之后往外推不上去，要往回拨一下摇杆、等 2 s 才解除；推不动时松手会把推的电流存进保持，之后摆臂可能自己往外走（11-12 23:43 追踪里走了 4.4°）。要改先问用户。
 - 遥控器掉线时摆臂断电往下掉，用户 11-12 定不改。
-- 3c：结算时如果已经停在“没锁住、滑块托着发射机构”的故障状态，没有自动退回安全状态的办法，要人脱困；适配层几道把关（`launch_allowed` 检查、第一拍 `StopMotors` 和 `StartHome` 的先后、自动复位）主机测不到；控制线程栈 4096 B 的余量没量。
+- 3c：结算时如果已经停在“没锁住、滑块托着发射机构”的故障状态，没有自动退回安全状态的办法，要人脱困；适配层几道把关（`launch_allowed` 检查、第一拍 `StopMotors` 和 `StartHome` 的先后、自动复位）主机测不到；控制线程栈 4096 B 的余量没量。5j 已将 `CommandLoad()` 纳入 `Cocking()`，结算时不再中途取消装填，但已停在托持故障态仍需人工处理。
 - 上着膛断电时夹爪会不会被皮筋顶开没测过，所以收车和断电前先退膛。
+- 5j 待实车确认：`ArmAt()` 的 `1°/s` 速度判据与 `HoldPosition()` 回弹死锁是否会误判到位；`kMatchCockCutoff=40 s` 对第 3/4 发换弹耗时（估 25~35 s）余量；蜂鸣器 `ever_ready_` 台架静音门控是否符合现场习惯。若仍出现超时，以串口 `故障/失败步/d/l/a/tg/st/t` 与 `Dart fail_step` 继续定位。
+- 5k 待台架/实车确认：真实视觉帧是否与 `plans/vision-protocol-v1.1.md` 示例一致（尤其 `t_offset` 是否小端；若 DartStudio 显示几万 ms 即视觉端写成大端）、视觉能否比赛时用 `always` 模式（无目标发 `state=0` 心跳）；小电脑 `/dev/ttyACM0` 的 `--vision-pty` 复接方式与真实视觉联调待现场验证；见 `plans/tasks/5k-vision-protocol-integration-final.md` 第 6 节。
 
 ## 4a 现场操作记录
 
-4a 历史镜像 SHA-256 为 `AB42475473E7ECE233DD7B733F2322DB0B11EA5657EB8634C2D39106FD81EC5C`，当前 `build/debug/DevC.elf` 已更新为 4e；以下为 4a 的现场记录。烧录前状态为无力、`latch=2`、滑块约 +341 mm、推杆 1325 µs；烧录复位后串口为 `mode=0 fault=遥控器离线 home=0 latch=0`，需重新回零。再次烧录前确认未上膛；滑块托着未锁住发射机构时保持供电，按脱困流程回到顶部。PowerShell 命令：
+4a 历史镜像 SHA-256 为 `AB42475473E7ECE233DD7B733F2322DB0B11EA5657EB8634C2D39106FD81EC5C`，本节为 4a 历史记录，当时 `build/debug/DevC.elf` 已更新为 4e；烧录命令与回零步骤仅作参考，当前镜像以顶部 5k 为准。烧录前状态为无力、`latch=2`、滑块约 +341 mm、推杆 1325 µs；烧录复位后串口为 `mode=0 fault=遥控器离线 home=0 latch=0`，需重新回零。再次烧录前确认未上膛；滑块托着未锁住发射机构时保持供电，按脱困流程回到顶部。PowerShell 命令：
 
 ```powershell
 Set-Location 'C:\Users\Lenovo\Desktop\xrobot\dart-fw'
@@ -70,11 +146,24 @@ cmake --build --preset debug
 
 ## 下一步
 
-0. 4g 已完成并现场验证：双路 RS485 读数稳定，后续不要重复实现驱动；如需再次烧录，使用新 ELF `C31D63…882B57`，不要使用旧 4f 备份。
-1. 对左右变送器原始 `raw` 做现场标定，建立 raw→N 的换算关系；记录零载、静态拉力和发射前后数据。
-2. 在确认标定和安全边界后，再单独规划“按拉力判断发射距离/发射条件”的控制逻辑；当前 4g 不接入发射或安全状态机。
-3. 现场完整流程演练（比赛流程 3c）：取皮筋装回、有场地时用假裁判跑单发和连发考核演练。
-4. 长期顺序按 `plans/rules-2027-dart.md` 第五节：拉力标定 → 射程调整（机械定）→ yaw → 预置位 → 换弹装车 → 考核演练 → 3c 上车 → 视觉 → 检录 → 制导镖。
+0. **5n 已烧录，先复测四发连发；5m 剩余验证 + 5k/5j 验收其后**：
+   - 2026-12-20 深夜已用 100 kHz OpenOCD 把 5n 镜像（提交 `c9d8eb7`，`DevC.bin`/ELF SHA-256 `f0934f80…87eb3`，含 5m 默认 `VisionYawGain=945`、`kLoadPosition=-0.15820 m`、`kLoadAngle=+2.2°`）写入并 verify 通过。复测重点：四发连发第 2 发放置不再掉镖、第 3 发摆臂不再偏右、飞镖嵌入滑槽；若仍偏高/偏右按 0.3~0.5 mm / 0.1° 步进再调 `kLoadPosition`/`kLoadAngle`。烧录/复位会松力：退膛、不带镖、机构解除储能、滑块未托持未锁住机构、手离开机构、前方无人；默认视觉增益 945，自动/手动瞄准组有目标会动 yaw。
+   - 5m 剩余验证（视觉组为主，用户只动遥控器）：① ±280 mm 再捕获（可经 PTY 注入 `state=1 yaw=+0.64° dir=1` 或 `-0.64° dir=2` 持续 1~2 s 模拟，固件 `0.30°` 再捕获阈值应重新采样修正后到位；或物理移靶）；② 坏 CRC 直测（可选，5k 台架已覆盖 149 坏帧丢弃、无故障）；③ 物理炮筒零偏/绿线核对（`orientation_yaw` 当前 -1.23° 未改；对中后收敛正常，但建议沿炮筒/激光核一次或 16 m 实打一发）；④ 25 m 靶亮度/HSV/曝光与实车固定靶验收；未实车验收前不用于发射。
+   - 5m 实车（后续）：真实 BIAO `always` 模式 + `bridge_agent --vision-pty` 对固定目标验证收敛、方向、`direction==0 && |avg|≤0.15°` 到位与 ±280 mm 目标再捕获、离线/坏帧/符号矛盾不故障；记录 `Dart vis`、`yaw_target/yaw_pos`、`视觉瞄准:` 日志。
+   - 5k/5j 验收：若已烧 5m 镜像，5k `Dart vis`/`VIS` 台架与 5j 四发实车验收仍照下面执行（5m 含 5k/5j 全部改动）；日志无 `Dart vis` 行才需烧 5k 镜像（`98b86904280d6b7d5553cf6aab3848bfdf8f29335a2562512bb8d1b407692141`）。
+   - 5k 台架验证：小电脑上运行 DartStudio（`tools/dart_studio`，可从 feibiao main 取）与视觉程序；视觉 `config/system_config.yaml` 的 `send_mode` 切 `always`、`device_name` 指向复接 PTY；用 `python tools/dart_studio/bridge_agent.py --port /dev/ttyACM0 --vision-pty /tmp/ttyDartVision` 启动单口复接，DartStudio 连 `ws://127.0.0.1:8766`（若 DartStudio 直接串口连 C 板则不需要 bridge）。先用 `python dart-fw/Modules/local/DartLauncher/tools/fake_vision.py --port /tmp/ttyDartVision --wave sweep`（直连串口则用 COMx）发假视觉帧，看 DartStudio 顶栏 `VIS` 胶囊、实时遥测「视觉输入 (0xA5)」卡片、示波器「视觉 / Yaw」预设；按 `p` 停发约 200 ms 应变 `VIS 离线`；按 `e` 注入坏 CRC 后 `crc_err` 递增并自恢复；全程不应有电机动作、蜂鸣器或 `SafetyFault`。
+   - 5k 真实视觉联调：核对 DartStudio 的 `yaw / direction / t_offset / rx_ok / rx_crc_errors` 与视觉 `[TX]` 日志一致、`dir_sign_mismatch=0`；`t_offset` 若显示几万 ms 说明视觉端写反字节序，反馈视觉组。
+   - 5j 实车验收：先确认推杆信号线已按 5i 接到 C1（`pwm_tim1_ch1`/PE9），并按四发位摆好实体镖：发射座、磁铁、右镖座、左镖座各一发，确保推断库存与实体一致。自动档 `R=U/L=M` 拨轮向上 2 s 准备；连续 4 次 `L: 中→上` 发射，重点看第 3/4 发不再 `步骤超时`；人为制造一次故障，确认蜂鸣器响且串口有 `故障/失败步/d/l/a/tg/st/t` 与 `Dart fail_step=`；4 发打空后补摆实体镖，自动档拨轮向下 2 s 应打印 `库存已重置为4发满装`；再试一次 `L: 中→下` 全自动 4 发；仍超时则记录 `失败步`、`tg`、`t` 日志再定位，并实测 `kMatchCockCutoff=40 s` 余量。
+1. **任务 5l 皮筋衰减监测与科研数据档案（已规划，待用户指示是否派 worker）**：
+   - 定稿 [5l-rubber-decay-monitoring-final.md](plans/tasks/5l-rubber-decay-monitoring-final.md) 取代 5e 未实施部分，5e 不再单独实施；数据口径以「套 = 独立试样单元、双端配对、非等间隔纵向观测、半年周期、总循环 ≤1000」为准，结论只到宏观力学统计特征、测量不确定性与时间相关性。
+   - 实施时派 worker 在 `dart-fw/Modules/local/DartLauncher` 现有工作副本上增量做（词表：0x13 张力质量 46 B、`TelemetryEvent` 50→68 B 双端分通道、`Dart shotF` 另起短行、DartStudio `rubber_archive.py` 与「皮筋档案」页）。
+   - 注意：Windows 下 Ninja 并发偶发 `libxr.a` / `.obj` 截断，构建务必用 `cmake --build --preset debug -j 1`；因会改变 `sizeof(DartLauncher)`，必须确认 `app_main.cpp.obj` 同步重编。
+   - 烧录后结合 DartStudio「在线调参」「RS485配置」（双站切 `80 Hz + 滤波 1 + 115200`）与「皮筋档案」页实测保压松弛曲线、循环衰减、数据质量表与 `Dart shotF` 双端三点力快照。
+2. **工作副本同步**：5d–5k 本地 checkpoint `c0efe56`，5m 提交 `51cc93e` + 阶段 5 提交 `68fee8c`（`snapshot/local-working-copy`，工作区干净）；5d–5k 源码已推到 `li718peizhe/feibiao` main `c6f1689`，**5m 两个提交尚未推到 feibiao、未 push origin、未同步回 `xrobot-local/DartLauncher`**，后两者待用户授权后再做（`artisans_dart.yaml` 的 5i 改动仍未提交在 `dart-fw` 外层）；5l 仅在实施后纳入。
+3. **DartStudio 3D 孪生 yaw 方向修正（暂缓）**：用户确认暂不优先；后续将 `tools/dart_studio/twin.py` 中 `compute_yaw_slide` 的 `+` 改为 `-` 并更新 `test_twin.py`。
+4. **皮筋中值发射力闭环与控制逻辑（后续单独立项）**：在 5l 采集充分的松弛与衰减数据、确认安全边界后，再单独规划结合 `pitch` 预紧轴的拉力闭环控制逻辑；当前 4g/5c/5l 均不接入发射或安全状态机。
+5. **现场完整流程演练（比赛流程 3c）**：有场地时用假裁判跑单发和连发考核演练。
+6. 长期顺序按 `plans/rules-2027-dart.md` 第五节：皮筋标定与衰减摸底（5e） → 射程/预紧控制（pitch） → yaw → 预置位 → 换弹装车 → 考核演练 → 3c 上车 → 视觉 → 检录 → 制导镖。
 
 完整形态考核要点（细则在第七节）：
 - 必做两项各 10 分：散布（16 m 或 25 m，试打 1 发当靶心，再连发 8 发）；固定目标（前哨站 16 m、基地 25 m 外的小装甲模块，8 发算命中率，25 m 外左右偏约 0.15° 就打不中，要 yaw 微调）。
@@ -87,11 +176,12 @@ cmake --build --preset debug
 
 ## 工作方式
 
-- **2026-11-21 起由 Gemini CLI 全面接手**：方案设计、任务文件编写、代码修改、主机回归、模块同步、固件编译与交接更新均由 Gemini 直接完成，不再默认委派 Codex 执行；仅在用户明确要求时才使用子代理或外部代理。
+- **2026-12-14 起由 Orca 编排协作**：主对话负责需求、A/B 方案与定稿、派发和文档；代码实施交 worker，独立审查交 reviewer（worker ↔ reviewer 自治闭环）。worker 需完成主机单测、纯逻辑依赖检查和固件构建，reviewer `APPROVED` 后才算完成；主对话不直接改实现代码、不烧录、不 push、不开 PR。
+- **2026-11-21 ~ 12-13 由 Gemini CLI 直接完成（历史）**：方案设计、任务文件编写、代码修改、主机回归、模块同步、固件编译与交接更新均由 Gemini 直接完成，不再默认委派 Codex 执行；仅在用户明确要求时才使用子代理或外部代理。
 - 全程简体中文（原 `honey` 开头为 `.codex/AGENTS.md` 历史约定，Gemini 会话不再沿用）。
 - **少问、做完**（11-11 用户要求）：先查代码、配置和记录。用户只做软件，给不出硬件参数（允许通电时间、触发档位、保护器件之类），就取安全默认值写成命名参数，汇报里写台架要验证什么。不发问卷，不把步骤挂在“等资料”上。只有没有安全默认值、答案又会改变实现时才问，一次一个短问题。
 - **不写防御性代码**（11-13 用户要求，细则见“代码规范”）。
-- 任务文件：一个任务一个 `plans/tasks/<编号>-<短名>.md`，下一个新任务编号 **4g**（当前进行中为 **4f**）。写清背景、为什么改、要改的地方、允许改的文件、验证命令、停止条件和现场验收项；不整份读 `plans/dart-fw-libxr.md`，默认不运行 graphify，不写“不猜测”“逐次确认”“等资料后实施”。
+- 任务文件：一个任务一个 `plans/tasks/<编号>-<短名>.md`，按现有编号顺延；最新为 **5m**（已实施、台架标定/收敛/安全验证通过、阶段 5 默认值固化并过审，最终镜像待烧录、未实车）。写清背景、为什么改、要改的地方、允许改的文件、验证命令、停止条件和现场验收项；不整份读 `plans/dart-fw-libxr.md`，默认不运行 graphify，不写“不猜测”“逐次确认”“等资料后实施”。
 - 烧录由用户在自己终端做：用户说“烧录”或“给我烧录命令”就给出与当前 ELF 匹配的命令，附一句提醒：烧录会复位、电机会松开，手离开摆臂和夹爪，上着膛先退膛，滑块托着没锁住的发射机构时不能断电或烧录。
 - 给现场的步骤一次一个阶段，写清动作、预期结果和要发回什么。用户负责遥控器和观察；接线、焊接、万用表交给队里硬件同学。
 - Git：两个仓库各在当前分支上提交，不新建分支、不 push，不 reset / restore / clean / amend，不跳过 hooks；`git add` 和 `git commit` 分开运行，提交后用 `git rev-parse HEAD`、`git branch --show-current`、`git status --porcelain` 核对（沙箱有时会吞掉 git 写入）。`xrobot/` 根目录没有 git，`handoff.md` 和 `plans/` 直接保存。
@@ -148,6 +238,12 @@ cmake --build --preset debug
    & "C:\Users\Lenovo\.eide\tools\openocd_7a1adfbec_mingw32\bin\openocd.exe" -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg -c "program C:/Users/Lenovo/Desktop/xrobot/dart-fw/build/debug/DevC.elf verify reset exit"
    ```
    看到 `** Verified OK **` 才算烧好。主机测试、编译、烧录、实车验收分开记，不能互相替代。
+   - **2026-12-20 晚经验 -> 2026-12-21 定位**：默认 2000 kHz 若出现 `clearing lockup after double fault` / `Failed to enable the FPB` / `Failed to read/write memory at 0x2000xxxx` / `timed out while waiting for target halted` / `external reset detected`，多因 SWD 高速写不稳或 flash 内容损坏导致双异常 lockup。`program ... verify reset exit` 内部会执行 `reset init`，而 `target/stm32f4x.cfg` 的 `reset-init` 事件会把 `adapter speed` 提到 **8000 kHz**（PLL 切 64 MHz），线材/探针余量不足时就会随机失败，写坏 flash 后芯片进 HardFault lockup。
+   - **2026-12-21 关键修正（"需要断电再上电才能烧录一次"）**：不能只用 `init; halt` 跳过复位——固件正常运行时直接 `halt` 后写 flash，OpenOCD 的 stm32x Flash 算法会 `timeout waiting for algorithm, a target reset is recommended`（停在 FreeRTOS `prvIdleTask` 那次实测；`flash write failed = 0x00000040` 是 r0 残留的 FIFO 基址 `0x20000040 & 0xF2`，不是 PGPERR）。且 `flash write_image erase` 在报错前已经擦除 flash（`auto erase enabled`），芯片变空 flash 后只能断电/复位回到干净状态，于是表现为“每次上电只能烧一次”。稳定序列必须先 **reset** 再低速写 BIN：
+     ```powershell
+     & "C:\Users\Lenovo\.eide\tools\openocd_7a1adfbec_mingw32\bin\openocd.exe" -f interface/cmsis-dap.cfg -f target/stm32f4x.cfg -c "adapter speed 1000" -c "init" -c "reset halt" -c "adapter speed 1000" -c "flash write_image erase C:/Users/Lenovo/Desktop/xrobot/dart-fw/build/debug/DevC.bin 0x08000000" -c "verify_image C:/Users/Lenovo/Desktop/xrobot/dart-fw/build/debug/DevC.bin 0x08000000" -c "reset run" -c "shutdown"
+     ```
+     `reset halt` 只会触发 `reset-start`（把速度设回 2000 kHz，随后 `adapter speed` 再设回目标速度），**不触发** `reset-init` 的 8000 kHz，也不会把 PLL 切到 64 MHz。2026-12-21 用户嫌 100 kHz 太慢，改用 **1000 kHz**；若仍出现超时/verify 失败再退回 500 或 100 kHz。更坏时先 `-c "init" -c "reset halt" -c "stm32f4x mass_erase 0" -c "shutdown"` 再跑上面；看到 `verified 258284 bytes` 等效成功。固件本身无 SWD/低功耗/看门狗相关代码，PA13/PA14 为 Serial_Wire。
 
 ## 关键安全规则（写代码和审代码都按这些查）
 
@@ -305,14 +401,14 @@ cmake --build --preset debug
 - 机械：射程怎么调（调发射力的机构）；pitch 联轴器怎么修的、要不要换、能不能在上端装限位开关或下端加能顶 1000 N 的挡块（免得回零前手推）；yaw 什么时候装；摆臂长度和重量；皮筋自然长度“内圈 650 / 外圈 800”的意思。
 - 拉力传感器接线和标定进度；镖体组能做几发一样的镖。
 - 防撞块 10-19 到 10-20 之间挪过没有（底从 −299 变成 −317）。
-- 视觉：协议示例字节有错，硬件、相机位置、精度、比赛时用不用 `always` 模式，清单在 `rules-2027-dart.md` 第五节第 12 条；接入时间用户定。
+- 视觉：协议示例字节已由 v1.1 勘误；相机随 yaw 转已确认；`alignment_hold_threshold_rad` 已改 0.0026（0.149°）；`t_offset` 恒 0 为配置而非大端；实测噪声 std 0.0046°；BIAO 经 bridge PTY 接入与 5m 标定/收敛/离线/符号矛盾均已验证（`gain=+945`）；**仍需现场确认**：`orientation_yaw=-1.23°` 是否与炮筒真实正前方一致（绿线/沿炮筒或实打核对）、±280 mm 再捕获、坏 CRC 直测（可选）、25 m 亮度/HSV/曝光与实车固定靶验收；清单在 `rules-2027-dart.md` 第五节第 12 条与 `plans/tasks/5m-vision-yaw-aim-final.md` 第六节。
 
 ## 目录
 
 | 路径 | 内容 |
 |---|---|
-| `dart-fw\` | 固件工程（QDU bsp-dev-c 克隆），机器人配置 `User\RobotConfig\artisans_dart.yaml`（pitch 在 CAN1，推杆 `pwm_tim8_ch3`，磁铁 `pwm_tim1_ch3`，裁判 `usart6`）；`User\xrobot_main.hpp` 是生成的 |
-| `xrobot-local\DartLauncher\` | XRobot 模块：`src\` 纯逻辑，`src\hw\` 适配层，`test\host_test.cpp` 主机测试，`tools\fake_referee.py` 假裁判，`patches\` Referee 补丁 |
+| `dart-fw\` | 固件工程（QDU bsp-dev-c 克隆），机器人配置 `User\RobotConfig\artisans_dart.yaml`（pitch 在 CAN1，推杆 `pwm_tim1_ch1`（5i 起 C1），电磁铁 `pwm_tim1_ch3`，蜂鸣器 `pwm_tim4_ch3`，裁判 `usart6`）；`User\xrobot_main.hpp` 由配置生成（5j 当轮离线生成，勿手改且勿跑 `xrobot setup`） |
+| `dart-fw\Modules\local\DartLauncher\` | XRobot 模块：`src\` 纯逻辑，`src\hw\` 适配层，`test\host_test.cpp` 主机测试，`tools\fake_referee.py` 假裁判，`patches\` Referee 补丁 |
 | `plans\tasks\` | Codex 任务文件（2h~3q4），`diagnostics\` 是 SWD 追踪和串口原始数据 |
 | `plans\rules-2027-dart.md` | 规则摘要、长期计划、考核、通信协议 |
 | `plans\vision-protocol-v1.0-20261031.md` | 视觉组的通信协议原文 |
@@ -349,9 +445,17 @@ cmake --build --preset debug
 | 11-14 自动装填现场反馈 | 沿用 `5021794` | 沿用 `a0a0db0` | 用户反馈”现在自动装填大概没问题了”，独立自动装填记为现场初步通过；保持左右放镖 +2.0°／+1.5°、2150 µs 与 0.6 s 等待，自动连发换弹继续关闭。仅更新交接，回读核对；未改代码、未重新编译或烧录，根目录无 Git，无新增提交 |
 | 4b | `c018dd6` | — | 打开 `kLoadCalibrated=true` 启用自动换弹；源码及同步模块主机均 30517 项、ARM 与完整 debug 编译通过；固件 `04B2B06E…67B6E` 编译就绪未烧录；连发手势右拨杆上→左拨杆中拨到下，分侧成功率、落点与连发流程稳定性待现场验证，见 `plans/tasks/4b-enable-automatic-reload.md` |
 | 4c | `9174faf` | `f8e4f3a` | 发射座和左镖座各一发，首次手动触发后预取、发射并自动装填第二发，等待再次手动触发；源码及同步模块主机均 30536 项，ARM 单文件和完整 debug 编译通过；用户确认 `B17D71A9…778762A7` 已烧录，现场反馈自动取镖偏高、未取到镖，见 `plans/tasks/4c-manual-two-shot-test.md` |
-| 4d | `322e39b` | `2c76594` | 自动取镖改为下探前磁铁断电，下探步骤完成后等待 0.5 s 再慢抬，与手动取镖目标及等待一致；源码及同步模块主机均 30834 项、完整 debug 编译通过；未烧录，待现场检查取镖吸牢与避碰，见 `plans/tasks/4d-align-auto-fetch.md` |
+| 4d | `322e39b` | `2c76594` | 自动取镖改为下探前磁铁断电，下探步骤完成后等待 0.5 s 再慢抬，与手动取镖目标及等待一致；源码及同步模块主机均 30834 项、ARM 与完整 debug 编译通过；未烧录，待现场检查取镖吸牢与避碰，见 `plans/tasks/4d-align-auto-fetch.md` |
 | 4e | `00e2e1c` | `4217459` | 右侧 HX711 PB12/PB13、A/128，监控约每秒输出有符号原始值及更新/次数/年龄；源码与同步模块协议测试均 2193 项，现有回归均 30834 项，ARM 检查、完整 debug 编译及 ELF 核对通过；未烧录、未标定，待现场看空载与轻拉数据，见 `plans/tasks/4e-right-hx711-readout.md` |
 | 4f 计划（11-16） | 沿用 `00e2e1c` | 沿用 `4217459` | 用户确认两发可执行，发射震动会震掉已抬起的下一发；已写 `plans/tasks/4f-delayed-lift-auto-home.md`，规划低位吸住等发射后慢抬、一次启动自动归零及连续两发。计划与交接回读核对；未改控制代码、未测试、未构建、未烧录，根目录无 Git，无新增提交 |
 | Gemini 全面接手（11-21） | 沿用 `00e2e1c`（+6 文件未提交） | 沿用 `4217459` | 通读交接、WorkBuddy 记忆、`dart-fw/AGENTS.md`、2027 规则与长期计划、`DartLauncher README` 及 4f 计划；核实 4f 未提交改动（6 文件，`diff -w` +278/−81，工作区 CRLF 需提交前转回 LF）、Referee 3c 补丁及 4e ELF 哈希，将 `handoff.md` 更新为 Gemini 全面接手版本；未改控制代码、未重编译、未烧录，根目录无 Git，无新增提交 |
 | 4f 收口（11-22） | `5f758fe2ddc8337ffa34c2d15ccdc07149e59b0e` | `c154c462d6d591ac570dea47941c9558de344779` | 解除 pitch 堵转回零阻塞后接入普通全自动启动自动归零协调（`MatchFlow` + `LauncherHardware` 停机交接/取消/`SliderMustHold` 拒绝闭环），合并既有两段预取低位保持与连续两发；源码与同步副本主机回归均 `31539 checks` + `2193 HX711 checks`、`xrobot format --check` 与 `cmake --build --preset debug` 通过，两轮审查 `VERDICT: APPROVED`；新 ELF `7A2D2584…367A44D` 未烧录，原 4e 已备份为 `build/DevC-00e2e1c-before-4f.elf`；同步记录 4e 硬件改 EKT010 + RS485（USART1 PA9/PB7，本轮未改代码） |
-| 4j（11-24） | `17566ccb`（隔离分支，未合入实车调参） | 未提交 | 启用 `kYawInstalled=true`（CAN2、C610 ID 2/`0x202`），实现双端寻端回中与 4f 自动回零集成，两轮审查 `APPROVED`。现场实测 `span=43.375rev`，并将 `kYawHomeSpeed=7200 rpm`、`kYawCenterSpeed=6000 rpm`、`kManualYawSpeed=4800 rpm`、`kYawPos.kp=0.06` 实车调稳，回中无超调直接停住；同步模块主机 `PASS: 1533678 checks`，`DevC.elf` SHA-256 `f9ed1a66…46efc51` 已烧录通过，见 `plans/tasks/4j-yaw-dual-end-final-v2.md` |
+| 4j（11-24） | `17566ccb`（隔离分支，未合入实车调参） | 未提交 | 启用 `kYawInstalled=true`（CAN2、C610 电调 ID 2/`0x202`），实现双端寻端回中与 4f 自动回零集成，两轮审查 `APPROVED`。现场实测 `span=43.375rev`，并将 `kYawHomeSpeed=7200 rpm`、`kYawCenterSpeed=6000 rpm`、`kManualYawSpeed=4800 rpm`、`kYawPos.kp=0.06` 实车调稳，回中无超调直接停住；同步模块主机 `PASS: 1533678 checks`，`DevC.elf` SHA-256 `f9ed1a66…46efc51` 已烧录通过，见 `plans/tasks/4j-yaw-dual-end-final-v2.md` |
+| 5g/5h/5i/5j（2026-12-15） | 沿用 `32a5016` + 未提交 | 沿用 `e4f6f98`（`artisans_dart.yaml` 5i 改动未提交） | 5g 半自动、5h 探测/补回零、5i 推杆 C1、5j 四发闭环+蜂鸣器报警均在模块工作副本未提交；5j 当轮 host `1534837` + HX711 `2193`、固件构建通过、reviewer `APPROVED`，待烧录实车验收；未 push、未开 PR |
+| 5k（2026-12-15） | `32a5016`（本地 checkpoint `c0efe56`） | 沿用 `e4f6f98`（未新增提交） | 视觉协议 v1.1 修订（`plans/vision-protocol-v1.1.md`）、固件只读视觉帧接入（`vision_frame`、`TelemetryVision 0x12`、`Dart vis` 行）、DartStudio 视觉显示与 `bridge_agent --vision-pty`、`fake_vision.py`；host `1534902` + HX711 `2193`、`DevC.elf` SHA-256 `98b86904280d6b7d5553cf6aab3848bfdf8f29335a2562512bb8d1b407692141`、DartStudio 18 tests OK、reviewer `APPROVED`；2026-12-19 串口日志含 `Dart vis` 行确认已烧录上板，待台架/实车验收 |
+| DartStudio 上传 GitHub（2026-12-15） | — | — | worker 将 `tools/dart_studio` 13 个文件提交并 push 到 `li718peizhe/feibiao` main（commit `b3feb9e0f7a6f48ebeaec9a0573aed713e0008f2`，未强推；5k 对 DartStudio 的改动当时尚未 push） |
+| 视觉交接上传（2026-12-19） | 沿用 `32a5016` + 未提交（固件仍在工作副本） | — | 三次 push 到 `li718peizhe/feibiao` main：`02e0f68`（DartStudio 5k 版 6 个文件改动，13 个文件与本机逐一致，unittest 18 OK）、`f33cc9e`（`tools/fake_vision.py`，字节一致、`--selftest` 0、首帧与 v1.1 示例 1 一致）、`dc2ba04`（`plans/vision-protocol-v1.1.md` + 5k 三份任务文档）。视觉侧自此交视觉组；固件视觉接入仍留在工作副本待台架/实车验收 |
+| 固件 checkpoint + 源码上传（2026-12-19） | **`c0efe56`**（`snapshot/local-working-copy`） | 沿用 `e4f6f98`（未新增提交） | 模块本地 checkpoint：30 文件 `+2799/−159`（新增 `actuator_control`、`buzzer_pattern`、`vision_frame`、`tools/fake_vision.py`），工作区干净；**未 push origin、未同步 `xrobot-local`**。同日把该快照推到 `li718peizhe/feibiao` main `c6f1689`（51 文件 `+6740/−168`，75 个源码文件 SHA256 与本机逐一致，含 5d–5l 定稿文档；`patches/`、`build-host/` 未上传） |
+| 5m（2026-12-20） | **`51cc93e`**（`snapshot/local-working-copy`） | 沿用 `e4f6f98`（未新增提交） | 视觉 yaw 增量闭环瞄准：新增 `vision_aim.*`、`ParamId 45/46`（`VisionYawGain` 初版默认 0、`VisionAimTolerance` 0.15°）、`LauncherHardware::UpdateVisionAim`（`RampTo` 限速、门控、3 帧平均、最多 3 次、软限位 `give_up_`、稀疏 ≤64 B 日志）、`TestFiveM` 与 README；9 文件 `+1034/−4`。host `1535009 checks` + HX711 `2193`、纯逻辑依赖零输出、固件构建通过（`text 257720/data 552/bss 100552`，RAM `35568 B`/FLASH `258284 B`），ELF 19:42 `306dec1b…`、19:53 独立重建 `0f2fa825…`（同尺寸不同哈希），reviewer 轮次 1 `APPROVED`（报告 `plans/tasks/5m-vision-yaw-aim-review-r1.md`）；已在板完成台架标定与收敛/安全验证，未实车，未 push/未开 PR |
+| 5m 阶段 5（2026-12-20） | **`68fee8c`**（`snapshot/local-working-copy`） | 沿用 `e4f6f98`（未新增提交） | 标定值固化：`kVisionYawGain` 默认 0→945.0、`TestFiveM` 默认断言同步、README 更新（3 文件 `+23/−18`）；host `1535010 checks` + HX711 `2193`、纯逻辑依赖零输出、固件构建通过（RAM `35568 B`/FLASH `258284 B`），`DevC.elf` SHA-256 `75f91797d469a36ffc98f5215a328c9feec03f3f3eb29b7fcb6a3c47a8a61ce2`（21:10:39）；reviewer 轮次 2 `APPROVED`（`plans/tasks/5m-vision-yaw-aim-review-r2.md`）；未 push/未开 PR |
+| 5n（2026-12-20） | **`c9d8eb7`**（`snapshot/local-working-copy`） | 沿用 `e4f6f98`（未新增提交） | 装填放置热修：`kLoadPosition -0.15760→-0.15820 m`、新增 `kLoadAngle=Radians(2.2)`（原 +2.5°）、步骤名/测试/README 同步（4 文件 `+23/−22`）；host `1534997 checks` + HX711 `2193`、纯逻辑依赖零输出、固件构建通过（RAM `35568 B`/FLASH `258284 B`），`DevC.elf` SHA-256 `f0934f80aec50b4e72a6e9192b6e099d0e975232c885c1037e0ba2fad4587eb3`（22:21:55）；已用 100 kHz `halt`+BIN 序列烧录并 verify 258284 字节成功，待四发连发复测；未 push/未开 PR |

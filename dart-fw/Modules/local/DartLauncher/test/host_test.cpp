@@ -20,6 +20,7 @@
 #include "stall_guard.hpp"
 #include "tension_modbus.hpp"
 #include "tunable_params.hpp"
+#include "vision_aim.hpp"
 #include "vision_frame.hpp"
 #include "yaw_geometry.hpp"
 #include <algorithm>
@@ -1686,7 +1687,7 @@ void TestSequence() {
             revision = sequence.Revision();
             labels.emplace_back(sequence.StepName());
             if (labels.back().rfind("装填：摆臂回", 0) == 0) {
-                Check(Near(io.arm_target, Radians(2.5)),
+                Check(Near(io.arm_target, Radians(2.2)),
                       "loading moves the arm to the calibrated +2.5 deg seat angle");
             }
         }
@@ -1708,19 +1709,19 @@ void TestSequence() {
     static constexpr std::array<const char *, 88> expected{{
         "第 1 发", "装填", "预取下一发", "发射准备", "发射：吸着的镖摆开",
         "瞄准：等 yaw / pitch 到位", "发射：解锁", "飞行",
-        "第 2 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.5°", "装填：滑块下到锁止位上方",
+        "第 2 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.2°", "装填：滑块下到锁止位上方",
         "装填：滑块把发射机构带下去", "装填：张开夹爪", "装填：慢慢抬升到磁铁正下方",
         "装填：推杆下放", "装填：等待推杆压到位", "装填：磁铁通电消磁", "装填：推杆收起", "装填：滑块下到锁止位上方", "装填：压下锁止",
         "装填：锁止", "装填：锁止确认", "装填：滑块回位", "预取下一发",
         "取镖：磁铁断电吸持", "取镖：推杆收起", "取镖：摆到右侧镖座", "取镖：下探", "取镖：等磁铁吸稳",
         "发射准备", "瞄准：等 yaw / pitch 到位", "发射：解锁", "飞行", "取镖：抬起", "取镖：摆到待命位",
-        "第 3 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.5°", "装填：滑块下到锁止位上方",
+        "第 3 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.2°", "装填：滑块下到锁止位上方",
         "装填：滑块把发射机构带下去", "装填：张开夹爪", "装填：慢慢抬升到磁铁正下方",
         "装填：推杆下放", "装填：等待推杆压到位", "装填：磁铁通电消磁", "装填：推杆收起", "装填：滑块下到锁止位上方", "装填：压下锁止",
         "装填：锁止", "装填：锁止确认", "装填：滑块回位", "预取下一发",
         "取镖：磁铁断电吸持", "取镖：推杆收起", "取镖：摆到左侧镖座", "取镖：下探", "取镖：等磁铁吸稳",
         "发射准备", "瞄准：等 yaw / pitch 到位", "发射：解锁", "飞行", "取镖：抬起", "取镖：摆到待命位",
-        "第 4 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.5°", "装填：滑块下到锁止位上方",
+        "第 4 发", "装填", "装填：推杆收起", "装填：摆臂回 +2.2°", "装填：滑块下到锁止位上方",
         "装填：滑块把发射机构带下去", "装填：张开夹爪", "装填：慢慢抬升到磁铁正下方",
         "装填：推杆下放", "装填：等待推杆压到位", "装填：磁铁通电消磁", "装填：推杆收起", "装填：滑块下到锁止位上方", "装填：压下锁止",
         "装填：锁止", "装填：锁止确认", "装填：滑块回位", "预取下一发",
@@ -2994,8 +2995,8 @@ void TestLoadFromFetch() {
             Check(saw_rise && saw_seat && !sequence.Busy() && sequence.Fault() == SafetyFault::None &&
                       inventory.Seated() && !inventory.Held() && inventory.Remaining() == 1 &&
                       io.state.latch_state == LatchState::Latched && Near(io.state.slider, kSliderPark) &&
-                      Near(io.state.crank, kCrankRetracted) && Near(io.state.arm, Radians(2.5)) &&
-                      io.arm_log == std::vector<double>{Radians(2.5)} &&
+                      Near(io.state.crank, kCrankRetracted) && Near(io.state.arm, Radians(2.2)) &&
+                      io.arm_log == std::vector<double>{Radians(2.2)} &&
                       io.crank_log == std::vector<double>{0, kCrankSeat, 0} &&
                       io.magnet_log == std::vector<bool>{true} &&
                       sequence.LastShot().number == 0,
@@ -3046,7 +3047,7 @@ void TestLoadFromFetch() {
         Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && !inventory.Held() &&
                   inventory.Seated() && Near(io.state.crank, kCrankRetracted) && io.magnet &&
                   Near(io.state.slider, kSliderPark) && io.state.latch_state == LatchState::Latched &&
-                  Near(io.state.arm, Radians(2.5)) &&
+                  Near(io.state.arm, Radians(2.2)) &&
                   sequence.Shots() == 0 && io.unlocks == 0,
               "restarted standalone loading releases, locks and parks without firing");
     }
@@ -6332,7 +6333,7 @@ void TestFiveJ() {
         Check(sequence.Shots() == 4 && inventory.Remaining() == 0,
               "5j slow-arm semi-auto fires all four darts");
         const bool fetched_to_seat =
-            std::find(labels.begin(), labels.end(), "取镖：摆回 +2.5°") != labels.end();
+            std::find(labels.begin(), labels.end(), "取镖：摆回 +2.2°") != labels.end();
         const bool returned_to_zero =
             std::find(labels.begin(), labels.end(), "取镖：摆回 0°") != labels.end();
         Check(fetched_to_seat && !returned_to_zero,
@@ -6365,13 +6366,13 @@ void TestFiveJ() {
             sequence.Tick(i * 0.01);
             if (i == 500) {
                 not_early = sequence.Fault() == SafetyFault::None &&
-                    std::string(sequence.StepName()) == "装填：摆臂回 +2.5°";
+                    std::string(sequence.StepName()) == "装填：摆臂回 +2.2°";
             }
         }
         Check(not_early, "5j arm move still running after 3 s is not timed out");
         Check(!sequence.Busy() && sequence.Fault() == SafetyFault::Timeout &&
                   std::string(sequence.StepName()) == "步骤超时" &&
-                  std::string(sequence.FaultStep()) == "装填：摆臂回 +2.5°",
+                  std::string(sequence.FaultStep()) == "装填：摆臂回 +2.2°",
               "5j arm move over kFetchArmTimeout faults Timeout and keeps failing step name");
     }
 
@@ -6627,7 +6628,7 @@ void TestFiveJ() {
             }
         }
         Check(saw_timeout && rig.sequence.Fault() == SafetyFault::Timeout &&
-                  std::string(rig.sequence.FaultStep()) == "装填：摆臂回 +2.5°",
+                  std::string(rig.sequence.FaultStep()) == "装填：摆臂回 +2.2°",
               "5j injected blocked arm times out during the second auto reload");
         rig.Run(90000);
         Check(!rig.sequence.Busy() && rig.sequence.Fault() == SafetyFault::None &&
@@ -6985,6 +6986,666 @@ void TestFiveK() {
     }
 }
 
+struct VisionAimRig {
+    VisionAim aim;
+    VisionAimInput in{};
+    std::uint32_t now = 0;
+    std::uint32_t rx = 1;
+    VisionAimRig() {
+        in.allow = true;
+        in.yaw_settled = true;
+        in.yaw_target = 0.0;
+        in.yaw_min = -1000.0;
+        in.yaw_max = 1000.0;
+        in.gain = 100.0;
+        in.tolerance = kVisionAimTolerance;
+        in.vision.online = true;
+        in.vision.ever_seen = true;
+        in.vision.has_target = true;
+        in.vision.rx_ok = rx;
+        in.vision.frame.state = 1;
+        in.vision.frame.yaw_rad = 0.0f;
+        in.vision.frame.direction = VisionDirection::Left;
+        in.vision.frame.t_offset_ms = 100;
+    }
+    VisionAimOutput Step(std::uint32_t delta_ms = 10) {
+        now += delta_ms;
+        in.now_ms = now;
+        return aim.Update(in);
+    }
+    void SetFrame(float yaw, VisionDirection dir = VisionDirection::Left, bool fresh = true) {
+        if (fresh) { ++rx; }
+        in.vision.rx_ok = rx;
+        in.vision.frame.yaw_rad = yaw;
+        in.vision.frame.direction = dir;
+        in.vision.frame.state = 1;
+        in.vision.online = true;
+        in.vision.has_target = true;
+        in.vision.dir_sign_mismatch = false;
+    }
+    void RunToCollect() {
+        for (int i = 0; i < 200 && aim.State() != VisionAimState::Collect; ++i) { Step(); }
+    }
+    VisionAimOutput FeedWindow(float yaw, VisionDirection dir = VisionDirection::Left) {
+        RunToCollect();
+        VisionAimOutput out{};
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            SetFrame(yaw, dir);
+            out = Step();
+        }
+        return out;
+    }
+};
+
+void TestFiveM() {
+    // 1. 参数表与门控。
+    {
+        TunableParamStore store;
+        Check(store.Count() == 38 && store.Count() <= 48, "5m param table has 38 entries and fits 48 slots");
+        const ParamDesc *gain_desc = store.FindDesc(45);
+        const ParamDesc *tol_desc = store.FindDesc(46);
+        Check(gain_desc != nullptr && gain_desc->id == ParamId::VisionYawGain &&
+                  Near(gain_desc->default_val, 945.0) && Near(gain_desc->min_val, -3000.0) &&
+                  Near(gain_desc->max_val, 3000.0) && gain_desc->clamp_on_oob,
+              "5m param 45 VisionYawGain defaults to the calibrated 945 and clamps to +/-3000");
+        Check(Near(kVisionYawGain, 945.0),
+              "5m calibrated vision yaw gain default constant is 945");
+        Check(tol_desc != nullptr && tol_desc->id == ParamId::VisionAimTolerance &&
+                  Near(tol_desc->default_val, static_cast<float>(Radians(0.15)), 1e-7) &&
+                  Near(tol_desc->min_val, 0.0005, 1e-9) && Near(tol_desc->max_val, 0.0175, 1e-9) &&
+                  tol_desc->clamp_on_oob,
+              "5m param 46 VisionAimTolerance defaults to 0.15deg and clamps to 0.0005..0.0175");
+        Check(store.SchemaHash() != 3780527130u && store.SchemaHash() != 0,
+              "5m new params change the schema hash");
+        float val = 0;
+        Check(store.GetParam(static_cast<std::uint16_t>(ParamId::VisionYawGain), val) &&
+                  Near(val, 945.0) &&
+                  store.GetParam(static_cast<std::uint16_t>(ParamId::VisionAimTolerance), val) &&
+                  Near(val, static_cast<float>(Radians(0.15)), 1e-7),
+              "5m vision params read back the calibrated defaults");
+        ParamWriteGate gate;
+        gate.mode = Mode::Manual;
+        float actual = 0;
+        Check(store.SetParam(45, 123.0f, gate, actual) == ParamAckStatus::Ok && Near(actual, 123.0) &&
+                  store.SetParam(46, 0.005f, gate, actual) == ParamAckStatus::Ok && Near(actual, 0.005),
+              "5m vision params writable in idle manual");
+        Check(store.SetParam(45, -5000.0f, gate, actual) == ParamAckStatus::Clamped &&
+                  Near(actual, -3000.0) &&
+                  store.SetParam(45, 5000.0f, gate, actual) == ParamAckStatus::Clamped &&
+                  Near(actual, 3000.0) &&
+                  store.SetParam(46, 0.1f, gate, actual) == ParamAckStatus::Clamped &&
+                  Near(actual, 0.0175),
+              "5m vision params clamp out-of-range writes");
+        Check(store.CommitSwap(gate) && Near(store.Active().vision_yaw_gain, 3000.0) &&
+                  Near(store.Active().vision_aim_tolerance, 0.0175),
+              "5m vision params commit to active params");
+        const auto forbidden = [&](const char *label, auto mutate) {
+            ParamWriteGate g = gate;
+            mutate(g);
+            Check(store.SetParam(45, 10.0f, g, actual) == ParamAckStatus::ForbiddenState, label);
+        };
+        forbidden("5m param write rejected in automatic mode",
+                  [](ParamWriteGate &g) { g.mode = Mode::Automatic; });
+        forbidden("5m param write rejected while busy", [](ParamWriteGate &g) { g.busy = true; });
+        forbidden("5m param write rejected when latched",
+                  [](ParamWriteGate &g) { g.latch_state = LatchState::Latched; });
+        Check(store.ResetAll(gate) == ParamAckStatus::Ok && store.CommitSwap(gate) &&
+                  Near(store.Active().vision_yaw_gain, 945.0) &&
+                  Near(store.Active().vision_aim_tolerance, static_cast<float>(Radians(0.15)), 1e-7),
+              "5m ResetAll restores the calibrated vision defaults");
+    }
+
+    // 2. 门控：allow=false 时保持 Disabled，大误差目标也不写目标。
+    {
+        VisionAimInput base{};
+        base.now_ms = 0;
+        base.yaw_settled = true;
+        base.yaw_target = 5.0;
+        base.yaw_min = -100.0;
+        base.yaw_max = 100.0;
+        base.gain = 100.0;
+        base.tolerance = kVisionAimTolerance;
+        base.vision.online = true;
+        base.vision.has_target = true;
+        base.vision.rx_ok = 1;
+        base.vision.frame.state = 1;
+        base.vision.frame.yaw_rad = 1.0f;
+        base.vision.frame.direction = VisionDirection::Left;
+        base.vision.frame.t_offset_ms = 100;
+        const char *reasons[] = {
+            "5m gate off: fault",
+            "5m gate off: powerless",
+            "5m gate off: estop",
+            "5m gate off: yaw not homed",
+            "5m gate off: manual non-Aim group",
+            "5m gate off: yaw stick input",
+            "5m gate off: sequence busy",
+            "5m gate off: remote offline without match override",
+            "5m gate off: leave_manual",
+        };
+        for (const char *reason : reasons) {
+            VisionAim blocked;
+            VisionAimInput in = base;
+            in.allow = false;
+            bool ok = true;
+            for (int i = 0; i < 50; ++i) {
+                in.now_ms = static_cast<std::uint32_t>(i * 10);
+                in.vision.rx_ok = static_cast<std::uint32_t>(1 + i);
+                in.yaw_target += 5.0;
+                const VisionAimOutput out = blocked.Update(in);
+                ok = ok && !out.set_target && out.state == VisionAimState::Disabled && !out.aligned;
+            }
+            Check(ok && blocked.State() == VisionAimState::Disabled && !blocked.Aligned(), reason);
+        }
+        VisionAim enabled;
+        VisionAimInput in = base;
+        in.allow = true;
+        in.now_ms = 0;
+        const VisionAimOutput first = enabled.Update(in);
+        Check(first.state == VisionAimState::WaitSettle && !first.set_target,
+              "5m allow=true enters WaitSettle without immediate action");
+    }
+
+    // 3. 停稳与延迟。
+    {
+        VisionAimRig rig;
+        rig.in.yaw_settled = false;
+        VisionAimOutput out{};
+        bool unsettled_ok = true;
+        for (int i = 0; i < 50; ++i) {
+            out = rig.Step(10);
+            unsettled_ok = unsettled_ok && out.state == VisionAimState::WaitSettle && !out.set_target;
+        }
+        Check(unsettled_ok, "5m unsettled yaw never starts the stable timer");
+        rig.in.yaw_settled = true;
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::WaitSettle,
+              "5m first settled sample does not complete 100 ms");
+        out = rig.Step(90);
+        Check(out.state == VisionAimState::WaitSettle, "5m 90 ms settled stays in WaitSettle");
+        out = rig.Step(9);
+        Check(out.state == VisionAimState::WaitSettle, "5m 99 ms settled stays in WaitSettle");
+        out = rig.Step(1);
+        Check(out.state == VisionAimState::WaitDelay && !out.set_target,
+              "5m 100 ms consecutive settled enters WaitDelay");
+        out = rig.Step(149);
+        Check(out.state == VisionAimState::WaitDelay,
+              "5m t_offset=100 stays WaitDelay at 149 ms");
+        out = rig.Step(1);
+        Check(out.state == VisionAimState::Collect,
+              "5m t_offset=100 enters Collect after 150 ms delay");
+    }
+    {
+        VisionAimRig fast;
+        fast.in.vision.frame.t_offset_ms = 0;
+        Check(fast.Step(10).state == VisionAimState::WaitSettle,
+              "5m t_offset=0 starts settling");
+        VisionAimOutput out = fast.Step(100);
+        Check(out.state == VisionAimState::WaitDelay, "5m t_offset=0 clamps delay to 100 ms");
+        out = fast.Step(99);
+        Check(out.state == VisionAimState::WaitDelay, "5m t_offset=0 stays WaitDelay at 99 ms");
+        out = fast.Step(1);
+        Check(out.state == VisionAimState::Collect, "5m t_offset=0 enters Collect at 100 ms");
+    }
+    {
+        VisionAimRig huge;
+        huge.in.vision.frame.t_offset_ms = 25600;
+        huge.Step(10);
+        VisionAimOutput out = huge.Step(100);
+        Check(out.state == VisionAimState::WaitDelay, "5m t_offset=25600 clamps delay to 400 ms");
+        out = huge.Step(399);
+        Check(out.state == VisionAimState::WaitDelay,
+              "5m t_offset=25600 stays WaitDelay at 399 ms");
+        out = huge.Step(1);
+        Check(out.state == VisionAimState::Collect, "5m t_offset=25600 enters Collect at 400 ms");
+    }
+    {
+        VisionAimRig loss;
+        loss.Step(10);
+        VisionAimOutput out = loss.Step(100);
+        Check(out.state == VisionAimState::WaitDelay, "5m delay-loss rig reaches WaitDelay");
+        loss.in.yaw_settled = false;
+        out = loss.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && !out.set_target,
+              "5m losing settle during delay returns to WaitSettle");
+        loss.in.yaw_settled = true;
+        out = loss.Step(10);
+        Check(out.state == VisionAimState::WaitSettle,
+              "5m re-settling starts a fresh 100 ms window");
+        out = loss.Step(99);
+        Check(out.state == VisionAimState::WaitSettle, "5m re-settling 99 ms stays WaitSettle");
+        out = loss.Step(1);
+        Check(out.state == VisionAimState::WaitDelay && !out.set_target,
+              "5m re-settling 100 ms re-enters WaitDelay");
+    }
+
+    // 4. 新帧识别与平均。
+    {
+        VisionAimRig rig;
+        VisionAimOutput out{};
+        rig.RunToCollect();
+        Check(rig.aim.State() == VisionAimState::Collect,
+              "5m reaches Collect ready for new frames");
+        bool repeated_ok = true;
+        for (int i = 0; i < 20; ++i) {
+            out = rig.Step(10);
+            repeated_ok = repeated_ok && !out.set_target && out.state == VisionAimState::Collect;
+        }
+        Check(repeated_ok, "5m repeated rx_ok snapshot is not counted as a new frame");
+        rig.SetFrame(0.015625f, VisionDirection::Left);
+        out = rig.Step(10);
+        Check(!out.set_target && out.state == VisionAimState::Collect,
+              "5m first new frame counted without action");
+        rig.SetFrame(0.015625f, VisionDirection::Left, false);
+        out = rig.Step(10);
+        Check(!out.set_target && out.state == VisionAimState::Collect,
+              "5m duplicate rx_ok after a new frame is not counted");
+        rig.SetFrame(0.046875f, VisionDirection::Left);
+        out = rig.Step(10);
+        Check(!out.set_target && out.state == VisionAimState::Collect,
+              "5m second new frame still waits for the third");
+        rig.SetFrame(0.03125f, VisionDirection::Left);
+        out = rig.Step(10);
+        Check(out.set_target && out.state == VisionAimState::WaitSettle && !out.aligned &&
+                  Near(out.target_rad, 3.125, 1e-9),
+              "5m third new frame averages yaw and writes one target");
+    }
+    {
+        const auto check_invalid_clears = [](const char *label, auto mutate) {
+            VisionAimRig r;
+            r.RunToCollect();
+            r.SetFrame(0.03125f, VisionDirection::Left);
+            VisionAimOutput o = r.Step(10);
+            Check(o.state == VisionAimState::Collect && !o.set_target,
+                  "5m collect starts a window before invalid input");
+            mutate(r.in);
+            o = r.Step(10);
+            Check(o.state == VisionAimState::WaitSettle && !o.set_target && !o.aligned, label);
+        };
+        check_invalid_clears("5m offline clears the window and returns to WaitSettle",
+                             [](VisionAimInput &in) { in.vision.online = false; });
+        check_invalid_clears("5m no target clears the window and returns to WaitSettle",
+                             [](VisionAimInput &in) {
+                                 in.vision.has_target = false;
+                                 in.vision.frame.state = 0;
+                             });
+        check_invalid_clears("5m dir_sign_mismatch clears the window and returns to WaitSettle",
+                             [](VisionAimInput &in) { in.vision.dir_sign_mismatch = true; });
+    }
+    {
+        VisionAimRig rig;
+        rig.RunToCollect();
+        rig.SetFrame(0.03125f, VisionDirection::Left);
+        VisionAimOutput out = rig.Step(10);
+        Check(out.state == VisionAimState::Collect, "5m timeout rig counts first frame");
+        rig.SetFrame(0.03125f, VisionDirection::Left);
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::Collect, "5m timeout rig counts second frame");
+        out = rig.Step(580);
+        Check(out.state == VisionAimState::Collect && !out.set_target,
+              "5m collect window stays at exactly 600 ms");
+        out = rig.Step(1);
+        Check(out.state == VisionAimState::WaitSettle && !out.set_target,
+              "5m collect window times out after 600 ms and clears");
+    }
+
+    // 5. 到位与 direction 口径。
+    {
+        VisionAimRig aligned;
+        VisionAimOutput out = aligned.FeedWindow(0.001f, VisionDirection::Center);
+        Check(!out.set_target && out.state == VisionAimState::Hold && out.aligned &&
+                  aligned.aim.Aligned() && out.event == VisionAimEvent::Aligned,
+              "5m within tolerance and direction=0 is aligned without a target write");
+        VisionAimRig left;
+        out = left.FeedWindow(0.001f, VisionDirection::Left);
+        Check(!out.set_target && out.state == VisionAimState::Hold && !out.aligned &&
+                  !left.aim.Aligned() && out.event == VisionAimEvent::None,
+              "5m direction=1 within tolerance is not aligned and does not write a target");
+        VisionAimRig right;
+        out = right.FeedWindow(0.001f, VisionDirection::Right);
+        Check(!out.set_target && out.state == VisionAimState::Hold && !out.aligned,
+              "5m direction=2 within tolerance is not aligned and does not write a target");
+        VisionAimRig fine;
+        out = fine.FeedWindow(0.03125f, VisionDirection::Center);
+        Check(out.set_target && out.state == VisionAimState::WaitSettle && !out.aligned &&
+                  Near(out.target_rad, 3.125, 1e-9),
+              "5m direction=0 above tolerance still fine-tunes from yaw");
+    }
+
+    // 6. 换算与符号、gain=0、单步限幅、最多 3 次修正。
+    {
+        VisionAimRig pos;
+        VisionAimOutput out = pos.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(out.set_target && Near(out.target_rad, 3.125, 1e-9),
+              "5m positive gain moves the target positive");
+        VisionAimRig neg;
+        neg.in.gain = -100.0;
+        out = neg.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(out.set_target && Near(out.target_rad, -3.125, 1e-9),
+              "5m negative gain moves the target negative");
+        VisionAimRig zero;
+        zero.in.gain = 0.0;
+        out = zero.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(!out.set_target && out.state == VisionAimState::Hold && !out.aligned &&
+                  out.event == VisionAimEvent::Uncalibrated,
+              "5m gain=0 holds without action and reports uncalibrated");
+        bool zero_hold_ok = true;
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            zero.SetFrame(0.2f, VisionDirection::Left);
+            out = zero.Step(10);
+            zero_hold_ok = zero_hold_ok && !out.set_target && out.state == VisionAimState::Hold;
+        }
+        Check(zero_hold_ok, "5m gain=0 Hold never reacquires even above 0.30 deg");
+        VisionAimRig big;
+        out = big.FeedWindow(static_cast<float>(kPi), VisionDirection::Center);
+        Check(out.set_target && Near(out.target_rad, 100.0 * kVisionAimMaxStepRad, 1e-6) &&
+                  Near(kVisionAimMaxStepRad, Radians(3.0), 1e-12),
+              "5m large yaw is clamped to the 3 deg single-step limit");
+        VisionAimRig moves;
+        bool moves_ok = true;
+        for (int i = 0; i < 3; ++i) {
+            out = moves.FeedWindow(0.03125f, VisionDirection::Left);
+            moves_ok = moves_ok && out.set_target && out.state == VisionAimState::WaitSettle &&
+                Near(out.target_rad, 3.125 * (i + 1), 1e-6);
+            moves.in.yaw_target = out.target_rad;
+        }
+        Check(moves_ok, "5m three moves accumulate from the current target");
+        out = moves.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(!out.set_target && out.state == VisionAimState::Hold && !out.aligned &&
+                  out.event == VisionAimEvent::Stopped,
+              "5m fourth correction attempt gives up and stops");
+        bool giveup_hold_ok = true;
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            moves.SetFrame(0.2f, VisionDirection::Left);
+            out = moves.Step(10);
+            giveup_hold_ok = giveup_hold_ok && !out.set_target && out.state == VisionAimState::Hold;
+        }
+        Check(giveup_hold_ok, "5m give_up Hold never reacquires after a large error");
+    }
+
+    // 7. 软限位与同向顶限。
+    {
+        VisionAimRig high;
+        high.in.yaw_target = 9.5;
+        high.in.yaw_min = -10.0;
+        high.in.yaw_max = 10.0;
+        VisionAimOutput out = high.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(out.set_target && Near(out.target_rad, 10.0, 1e-9),
+              "5m target is clamped to yaw_max");
+        VisionAimRig low;
+        low.in.yaw_target = -9.5;
+        low.in.yaw_min = -10.0;
+        low.in.yaw_max = 10.0;
+        out = low.FeedWindow(-0.03125f, VisionDirection::Right);
+        Check(out.set_target && Near(out.target_rad, -10.0, 1e-9),
+              "5m target is clamped to yaw_min");
+        VisionAimRig dead;
+        dead.in.yaw_target = 10.0;
+        dead.in.yaw_min = -10.0;
+        dead.in.yaw_max = 10.0;
+        out = dead.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(!out.set_target && out.state == VisionAimState::Hold && !out.aligned &&
+                  out.event == VisionAimEvent::Stopped,
+              "5m pushing outward at the soft limit gives up without rewriting the target");
+        VisionAimRig inward;
+        inward.in.yaw_target = 10.0;
+        inward.in.yaw_min = -10.0;
+        inward.in.yaw_max = 10.0;
+        out = inward.FeedWindow(-0.03125f, VisionDirection::Right);
+        Check(out.set_target && Near(out.target_rad, 6.875, 1e-9),
+              "5m reversed error moves the target inward from the limit");
+    }
+
+    // 8. 保持、再捕获与滞环。
+    {
+        VisionAimRig rig;
+        VisionAimOutput out = rig.FeedWindow(0.001f, VisionDirection::Center);
+        Check(out.aligned && out.state == VisionAimState::Hold && !out.set_target,
+              "5m aligned Hold established");
+        bool small_ok = true;
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            rig.SetFrame(0.004f, VisionDirection::Center);
+            out = rig.Step(10);
+            small_ok = small_ok && !out.set_target && out.state == VisionAimState::Hold;
+        }
+        Check(small_ok && !out.aligned && !rig.aim.Aligned(),
+              "5m residual between tolerance and 0.30 deg holds without reacquiring");
+        out = VisionAimOutput{};
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            rig.SetFrame(0.001f, VisionDirection::Center);
+            out = rig.Step(10);
+        }
+        Check(out.aligned && out.state == VisionAimState::Hold &&
+                  out.event == VisionAimEvent::Aligned && !out.set_target,
+              "5m aligned flips back true inside tolerance with direction=0");
+        bool re_ok = true;
+        out = VisionAimOutput{};
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            rig.SetFrame(0.006f, VisionDirection::Center);
+            out = rig.Step(10);
+            re_ok = re_ok && !out.set_target;
+        }
+        Check(re_ok && out.state == VisionAimState::WaitSettle && !out.aligned && !rig.aim.Aligned(),
+              "5m residual above 0.30 deg clears aligned and reacquires through WaitSettle");
+        out = rig.FeedWindow(0.03125f, VisionDirection::Center);
+        Check(out.set_target && Near(out.target_rad, 3.125, 1e-9),
+              "5m reacquired aim acts again after settling");
+    }
+
+    // 9. 离线、无目标、符号矛盾：保持目标、不写目标、不故障；恢复后重新收敛。
+    {
+        VisionAimRig rig;
+        VisionAimOutput out = rig.FeedWindow(0.001f, VisionDirection::Center);
+        Check(out.aligned && rig.aim.State() == VisionAimState::Hold,
+              "5m offline rig starts aligned in Hold");
+        rig.in.vision.online = false;
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::Hold && !out.set_target,
+              "5m offline in Hold keeps the target and stays in Hold");
+        bool offline_ok = true;
+        for (int i = 0; i < 10; ++i) {
+            out = rig.Step(10);
+            offline_ok = offline_ok && out.state == VisionAimState::Hold && !out.set_target;
+        }
+        Check(offline_ok, "5m prolonged offline never writes a target");
+        bool reacquire_ok = true;
+        out = VisionAimOutput{};
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            rig.SetFrame(0.03125f, VisionDirection::Center);
+            out = rig.Step(10);
+            reacquire_ok = reacquire_ok && !out.set_target;
+        }
+        Check(reacquire_ok && out.state == VisionAimState::WaitSettle && !out.aligned,
+              "5m vision recovery after offline reacquires from Hold");
+        out = rig.FeedWindow(0.03125f, VisionDirection::Center);
+        Check(out.set_target && Near(out.target_rad, 3.125, 1e-9),
+              "5m vision recovery converges with a fresh target");
+    }
+    {
+        VisionAimRig rig;
+        rig.RunToCollect();
+        rig.SetFrame(0.03125f, VisionDirection::Left);
+        VisionAimOutput out = rig.Step(10);
+        Check(out.state == VisionAimState::Collect, "5m no-target rig counts one frame");
+        rig.in.vision.has_target = false;
+        rig.in.vision.frame.state = 0;
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && !out.set_target,
+              "5m loss of target in Collect clears and returns to WaitSettle");
+        out = rig.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(out.set_target && Near(out.target_rad, 3.125, 1e-9),
+              "5m target recovery converges after waiting for fresh frames");
+    }
+    {
+        VisionAimRig rig;
+        rig.RunToCollect();
+        rig.SetFrame(0.03125f, VisionDirection::Left);
+        VisionAimOutput out = rig.Step(10);
+        Check(out.state == VisionAimState::Collect, "5m mismatch rig counts one frame");
+        rig.in.vision.dir_sign_mismatch = true;
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && !out.set_target,
+              "5m dir_sign_mismatch in Collect returns to WaitSettle without action");
+    }
+    {
+        VisionAimRig rig;
+        VisionAimOutput out = rig.FeedWindow(0.001f, VisionDirection::Center);
+        Check(out.aligned && rig.aim.State() == VisionAimState::Hold,
+              "5m mismatch-hold rig starts aligned");
+        bool mismatch_ok = true;
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            rig.SetFrame(0.05f, VisionDirection::Left);
+            rig.in.vision.dir_sign_mismatch = true;
+            out = rig.Step(10);
+            mismatch_ok = mismatch_ok && !out.set_target && out.state == VisionAimState::Hold;
+        }
+        Check(mismatch_ok, "5m dir_sign_mismatch frames in Hold do not act");
+        rig.in.vision.dir_sign_mismatch = false;
+        bool recover_ok = true;
+        out = VisionAimOutput{};
+        for (std::uint32_t f = 0; f < kVisionAimFrames; ++f) {
+            rig.SetFrame(0.001f, VisionDirection::Center);
+            out = rig.Step(10);
+            recover_ok = recover_ok && !out.set_target;
+        }
+        Check(recover_ok && out.state == VisionAimState::Hold && out.aligned,
+              "5m Hold recovers aligned once mismatch frames stop");
+    }
+
+    // 10. 超时/复位。
+    {
+        VisionAimRig rig;
+        rig.in.yaw_settled = false;
+        rig.SetFrame(0.03125f, VisionDirection::Left);
+        VisionAimOutput out{};
+        bool pre_ok = true;
+        for (int i = 0; i < 800; ++i) {
+            out = rig.Step(10);
+            pre_ok = pre_ok && out.state == VisionAimState::WaitSettle && !out.set_target;
+        }
+        Check(pre_ok, "5m unsettled yaw stays WaitSettle before 8 s");
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && !out.set_target,
+              "5m unsettled at exactly 8000 ms still waits");
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::Hold && !out.set_target && !out.aligned &&
+                  out.event == VisionAimEvent::Stopped && !rig.aim.Aligned(),
+              "5m unsettled over 8 s gives up into Hold without action");
+        bool hold_ok = true;
+        for (int i = 0; i < 20; ++i) {
+            out = rig.Step(10);
+            hold_ok = hold_ok && out.state == VisionAimState::Hold && !out.set_target;
+        }
+        Check(hold_ok, "5m settle timeout Hold stays without action");
+    }
+    {
+        VisionAimRig rig;
+        VisionAimOutput first = rig.FeedWindow(0.03125f, VisionDirection::Left);
+        rig.in.yaw_target = first.target_rad;
+        VisionAimOutput second = rig.FeedWindow(0.03125f, VisionDirection::Left);
+        rig.in.yaw_target = second.target_rad;
+        Check(first.set_target && second.set_target && Near(second.target_rad, 6.25, 1e-9),
+              "5m reset rig completes two moves before gating off");
+        rig.in.allow = false;
+        VisionAimOutput off = rig.Step(10);
+        Check(off.state == VisionAimState::Disabled && !off.set_target && !off.aligned &&
+                  rig.aim.State() == VisionAimState::Disabled,
+              "5m allow=false disables and clears output state");
+        rig.in.allow = true;
+        bool three_moves = true;
+        for (int i = 0; i < 3; ++i) {
+            VisionAimOutput out = rig.FeedWindow(0.03125f, VisionDirection::Left);
+            three_moves = three_moves && out.set_target && out.state == VisionAimState::WaitSettle;
+            rig.in.yaw_target = out.target_rad;
+        }
+        VisionAimOutput after = rig.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(three_moves && !after.set_target && after.state == VisionAimState::Hold,
+              "5m allow=false cleared moves so three fresh moves are allowed");
+    }
+    {
+        VisionAimRig rig;
+        rig.in.yaw_target = 10.0;
+        rig.in.yaw_min = -10.0;
+        rig.in.yaw_max = 10.0;
+        VisionAimOutput out = rig.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(!out.set_target && out.state == VisionAimState::Hold &&
+                  out.event == VisionAimEvent::Stopped,
+              "5m give-up reset rig reaches give_up at the soft limit");
+        rig.in.allow = false;
+        rig.Step(10);
+        rig.in.allow = true;
+        out = rig.FeedWindow(-0.03125f, VisionDirection::Right);
+        Check(out.set_target && out.state == VisionAimState::WaitSettle &&
+                  Near(out.target_rad, 6.875, 1e-9),
+              "5m allow=false clears give_up so reversed error moves inward");
+    }
+    {
+        VisionAimRig rig;
+        VisionAimOutput out = rig.FeedWindow(0.001f, VisionDirection::Center);
+        Check(out.aligned, "5m aligned-reset rig reaches aligned");
+        rig.in.allow = false;
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::Disabled && !out.aligned && !rig.aim.Aligned(),
+              "5m allow=false clears aligned");
+    }
+
+    // 11. 与 VisionTracker/EncodeVisionFrame 联测与遥测尺寸。
+    {
+        VisionTracker tracker;
+        VisionAim aim;
+        VisionAimInput in{};
+        in.allow = true;
+        in.yaw_settled = true;
+        in.yaw_target = 0.0;
+        in.yaw_min = -100.0;
+        in.yaw_max = 100.0;
+        in.gain = 100.0;
+        in.tolerance = kVisionAimTolerance;
+        VisionFrame frame{};
+        frame.state = 1;
+        frame.yaw_rad = 0.03125f;
+        frame.direction = VisionDirection::Left;
+        frame.distance_mode = VisionDistanceMode::Normal;
+        frame.t_offset_ms = 100;
+        std::uint32_t collect_ms = 0;
+        std::uint32_t action_ms = 0;
+        int actions = 0;
+        double action_target = 0;
+        std::uint32_t frame_time = 0;
+        for (std::uint32_t t = 0; t <= 400; t += 10) {
+            while (frame_time <= t) {
+                frame.timestamp_ms = 0x1000u + frame_time;
+                tracker.OnRawFrame(EncodeVisionFrame(frame), frame_time);
+                frame_time += 33;
+            }
+            in.now_ms = t;
+            in.vision = tracker.Snapshot(t);
+            const VisionAimOutput out = aim.Update(in);
+            if (out.set_target) {
+                ++actions;
+                action_ms = t;
+                action_target = out.target_rad;
+            }
+            if (collect_ms == 0 && aim.State() == VisionAimState::Collect) { collect_ms = t; }
+        }
+        Check(collect_ms == 250, "5m tracker feed enters Collect at settle 100 ms + delay 150 ms");
+        Check(actions == 1 && action_ms == 330 && Near(action_target, 3.125, 1e-9),
+              "5m tracker feed acts after three new frames at 30 Hz");
+        TelemetryVisionPayload vp{};
+        std::array<std::uint8_t, 40> vbuf{};
+        Check(EncodeTelemetryVision(vp, vbuf.data(), vbuf.size()) == 26,
+              "5m TelemetryVision stays 26 bytes");
+        TelemetryFastPayload tf{};
+        std::array<std::uint8_t, kStudioMaxPayload> fbuf{};
+        Check(EncodeTelemetryFast(tf, fbuf.data(), fbuf.size()) == 103,
+              "5m TelemetryFast stays 103 bytes");
+        TelemetryEventPayload te{};
+        std::array<std::uint8_t, kStudioMaxPayload> ebuf{};
+        Check(EncodeTelemetryEvent(te, ebuf.data(), ebuf.size()) == 50,
+              "5m TelemetryEvent stays 50 bytes");
+    }
+}
+
 int main() {
     TestDualYaw();
     TestDelayedPrefetchRegression();
@@ -7047,6 +7708,7 @@ int main() {
     TestFiveH();
     TestFiveJ();
     TestFiveK();
+    TestFiveM();
     std::printf("PASS: %d checks\n", checks);
     return 0;
 }

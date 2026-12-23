@@ -54,6 +54,8 @@ public:
     void SetPitch(double position) override;
     // 查询 yaw 和 pitch 的实际位置、速度是否满足到位阈值。
     bool Aimed() const override;
+    // 自动“瞄准”步视觉对中是否已结束，取上一拍 UpdateVisionAim 刷新的结果。
+    bool VisionAimReady() const override { return vision_aim_ready_; }
     // 流程摆臂移动：像推摇杆一样以 kArmAutoSpeed 走到目标 rad，到了按松手保持；堵转保护重新计时。
     void SetArm(double angle) override;
     // 查询摆臂已回零、MoveTo 走完、实际角在目标附近且几乎不动。
@@ -104,6 +106,8 @@ private:
     RuntimeParams active_params_{};
     std::uint32_t applied_params_version_ = 1;
     VisionAim vision_aim_{};
+    bool vision_aim_ready_ = false;
+    bool prev_auto_aiming_ = false;
     TensionPort tension_rs485_;
     HostPort host_port_;
     MotorPort slider_left_, slider_right_, pitch_, yaw_, arm_;

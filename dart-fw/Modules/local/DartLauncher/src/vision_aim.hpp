@@ -27,6 +27,9 @@ struct VisionAimOutput {
     VisionAimState state = VisionAimState::Disabled;
     bool aligned = false;       // 仅信息/日志，不参与安全与发射门控
     VisionAimEvent event = VisionAimEvent::None; // 边沿日志事件（未标定/到位/停止）
+    // 自动“瞄准”步视觉本轮是否结束：Hold、gain=0、离线立即为真；
+    // 在线但无目标/符号矛盾连续满 kVisionAimUnavailableGraceMs 才为真；其余状态为假。
+    bool done = false;
 };
 
 class VisionAim {
@@ -47,7 +50,7 @@ private:
     double sum_rad_ = 0;
     std::uint32_t frames_ = 0;
     VisionDirection direction_ = VisionDirection::Center;
-    std::uint32_t moves_ = 0;
+    std::uint32_t moves_ = 0, unavailable_ms_ = 0;
     bool give_up_ = false, aligned_ = false;
 };
 }

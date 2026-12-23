@@ -18,6 +18,8 @@ public:
     virtual void SetPitch(double position) = 0;
     // yaw 与 pitch 的位置和速度满足仿真阈值。
     virtual bool Aimed() const = 0;
+    // 自动“瞄准”步视觉对中是否已结束；默认 true 保持无视觉实现不阻塞。
+    virtual bool VisionAimReady() const { return true; }
     // 摆臂、推杆、锁止角 rad；到位同时要求目标限速结束。
     virtual void SetArm(double angle) = 0;
     virtual bool ArmAt(double angle) const = 0;

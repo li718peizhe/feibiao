@@ -54,6 +54,8 @@ public:
     void Tick(double now, bool powered = true);
     // 当前流程状态和最近进入的中文步骤；Revision 每进入一步递增。
     bool Busy() const { return has_current_ || size_ != 0; }
+    // 当前在发射“瞄准”步且未超过视觉等待上限；自动模式视觉对中只在此窗口运行。
+    bool VisionAiming() const;
     // 正在跑的是退膛流程。比赛流程在结算和准备阶段只留退膛，其余流程要取消。
     bool Decocking() const { return decocking_ && Busy(); }
     // 正在跑的是独立锁止探测流程（CommandProbe）。

@@ -7,6 +7,10 @@ namespace dart {
 LaunchSequence::LaunchSequence(LauncherIo &io, DartInventory &inventory)
     : io_(io), inventory_(inventory) {}
 
+bool LaunchSequence::VisionAiming() const {
+    return has_current_ && current_.action == Action::Aim && elapsed_ < kVisionAutoAimTimeout;
+}
+
 void LaunchSequence::Reset() {
     Cancel();
     fault_ = SafetyFault::None;
@@ -736,7 +740,7 @@ bool LaunchSequence::Done() {
     case Condition::MagnetWait:
         return elapsed_ > kMagnetWait;
     case Condition::Aimed:
-        return io_.Aimed();
+        return io_.Aimed() && (elapsed_ >= kVisionAutoAimTimeout || io_.VisionAimReady());
     case Condition::FlightWait:
         if (elapsed_ < kFlightWait) {
             return false;

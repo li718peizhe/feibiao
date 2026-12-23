@@ -811,11 +811,12 @@ void LauncherHardware::UpdateVisionAim() {
     const VisionSnapshot vis = host_port_.GetVisionSnapshot(now_ms);
     const bool manual = command_.mode == Mode::Manual;
     const bool automatic = command_.mode == Mode::Automatic;
+    const bool auto_aiming = automatic && sequence_.VisionAiming();
     const bool allow = kYawInstalled && yaw_.Axis().Homed() && !Homing(yaw_.Axis()) &&
         (manual || automatic) && state_.fault == SafetyFault::None && !command_.estop &&
         (state_.remote_online || command_.match_override) && !command_.leave_manual &&
         ((manual && command_.group == ManualGroup::Aim && command_.yaw_rate == 0.0) || automatic) &&
-        !sequence_.Busy();
+        (!sequence_.Busy() || auto_aiming);
     VisionAimInput in{};
     in.vision = vis;
     in.now_ms = now_ms;
@@ -828,6 +829,12 @@ void LauncherHardware::UpdateVisionAim() {
     in.tolerance = active_params_.vision_aim_tolerance;
     const VisionAimOutput out = vision_aim_.Update(in);
     if (out.set_target) { yaw_.Axis().RampTo(out.target_rad, kVisionYawSpeed); }
+    const bool prev_ready = vision_aim_ready_;
+    if (prev_auto_aiming_ && !auto_aiming && !prev_ready && sequence_.Busy()) {
+        XR_LOG_INFO("自动视觉超时，按当前位发射");
+    }
+    vision_aim_ready_ = auto_aiming && (!allow || out.done);
+    prev_auto_aiming_ = auto_aiming;
     switch (out.event) {
     case VisionAimEvent::Uncalibrated:
         XR_LOG_INFO("视觉瞄准: 未标定 增益=0");

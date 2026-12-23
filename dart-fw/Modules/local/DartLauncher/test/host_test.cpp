@@ -7646,6 +7646,632 @@ void TestFiveM() {
     }
 }
 
+// 任务 5o：带模拟 yaw 运动与视觉闭环的流程测试替身，按硬件顺序先算视觉再 Tick。
+struct VisionAutoIo : public FakeIo {
+    VisionAim aim;
+    VisionAimInput vin{};
+    VisionSnapshot vision{};
+    bool online = true;
+    bool has_target = true;
+    bool dir_sign_mismatch = false;
+    VisionDirection direction = VisionDirection::Center;
+    double gain = 100.0;
+    double tolerance = kVisionAimTolerance;
+    double yaw_min = -100.0;
+    double yaw_max = 100.0;
+    double aim_point = 0.0;
+    double yaw_target = 0.0;
+    double yaw_pos = 0.0;
+    double fixed_yaw_rad = 0.0;
+    bool converge = true;
+    int yaw_ticks = 0;
+    int yaw_move_ticks = 2;
+    int unsettled_force_ticks = 0;
+    bool automatic_mode = true;
+    std::uint32_t now_ms = 0;
+    std::uint32_t rx_ok = 0;
+    double current_time = 0.0;
+    int vision_ramp_to = 0;
+    double last_ramp_to_time = -1.0;
+    double pre_unlock_yaw_rad = 0.0;
+    VisionAimState last_aim_state = VisionAimState::Disabled;
+    VisionAimState pre_unlock_state = VisionAimState::Disabled;
+    double drift_on_unlock = 0.0;
+    bool vision_ready_ = false;
+
+    VisionAutoIo() {
+        vision.online = true;
+        vision.ever_seen = true;
+        vision.has_target = true;
+        vision.frame.state = 1;
+        vision.frame.direction = VisionDirection::Center;
+        vision.frame.t_offset_ms = 100;
+    }
+
+    double YawErrorRad() const {
+        if (gain != 0.0) {
+            return converge ? (aim_point - yaw_pos) / gain : fixed_yaw_rad;
+        }
+        return fixed_yaw_rad;
+    }
+
+    void SetLock(double angle) override {
+        const int before = unlocks;
+        FakeIo::SetLock(angle);
+        if (unlocks != before) {
+            pre_unlock_yaw_rad = YawErrorRad();
+            pre_unlock_state = last_aim_state;
+            if (drift_on_unlock != 0.0 && gain != 0.0) {
+                aim_point += gain * drift_on_unlock;
+            }
+        }
+    }
+
+    bool VisionAimReady() const override { return vision_ready_; }
+
+    void HoldYawUnsettled(int ticks) {
+        unsettled_force_ticks = ticks;
+        yaw_ticks = 0;
+        state.aimed = false;
+    }
+
+    void ConfigureVision() {
+        vision.online = online;
+        vision.has_target = has_target;
+        vision.dir_sign_mismatch = dir_sign_mismatch;
+        vision.rx_ok = ++rx_ok;
+        vision.frame.state = has_target ? 1 : 0;
+        vision.frame.direction = direction;
+        vision.frame.t_offset_ms = 100;
+        vision.frame.timestamp_ms = now_ms;
+        vision.frame.yaw_rad = static_cast<float>(YawErrorRad());
+    }
+
+    void UpdateVisionAim(const LaunchSequence &sequence) {
+        vin.now_ms = now_ms;
+        vin.vision = vision;
+        vin.allow = automatic_mode && sequence.VisionAiming();
+        vin.yaw_settled = state.aimed;
+        vin.yaw_target = yaw_target;
+        vin.yaw_min = yaw_min;
+        vin.yaw_max = yaw_max;
+        vin.gain = gain;
+        vin.tolerance = tolerance;
+        const VisionAimOutput out = aim.Update(vin);
+        if (out.set_target) {
+            yaw_target = out.target_rad;
+            yaw_ticks = yaw_move_ticks;
+            state.aimed = false;
+            ++vision_ramp_to;
+            last_ramp_to_time = current_time;
+        }
+        vision_ready_ = vin.allow && out.done;
+        if (vin.allow) { last_aim_state = out.state; }
+    }
+
+    void AdvanceYaw() {
+        if (unsettled_force_ticks > 0) {
+            --unsettled_force_ticks;
+            state.aimed = unsettled_force_ticks == 0;
+            return;
+        }
+        if (yaw_ticks > 0) {
+            --yaw_ticks;
+            if (yaw_ticks == 0) { yaw_pos = yaw_target; }
+            state.aimed = yaw_ticks == 0;
+            return;
+        }
+        state.aimed = true;
+    }
+
+    void Step(double now, LaunchSequence &sequence) {
+        current_time = now;
+        now_ms = static_cast<std::uint32_t>(std::llround(now * 1000.0));
+        FakeIo::Advance();
+        ConfigureVision();
+        UpdateVisionAim(sequence);
+        sequence.Tick(now);
+        AdvanceYaw();
+    }
+};
+
+struct VisionFlowSummary {
+    std::vector<double> aim_entry_errors;
+    std::vector<double> aim_durations;
+    std::vector<int> aim_ramps;
+    std::vector<double> unlock_errors;
+    std::vector<VisionAimState> unlock_states;
+    bool vision_aiming_ok = true;
+    double total_seconds = 0.0;
+};
+
+VisionFlowSummary RunVisionFlow(VisionAutoIo &io, LaunchSequence &sequence,
+                                double max_seconds = 60.0) {
+    VisionFlowSummary summary;
+    double now = 0.0;
+    bool in_aim = false;
+    double aim_start = 0.0;
+    int ramps_at_aim = 0;
+    int recorded_unlocks = io.unlocks;
+    for (int tick = 0; tick < 60000 && sequence.Busy() && now <= max_seconds; ++tick) {
+        io.Step(now, sequence);
+        const std::string step = sequence.StepName();
+        if (step == "瞄准：等 yaw / pitch 到位") {
+            if (!in_aim) {
+                in_aim = true;
+                aim_start = now;
+                ramps_at_aim = io.vision_ramp_to;
+                summary.aim_entry_errors.push_back(std::fabs(io.YawErrorRad()));
+            }
+            if (!sequence.VisionAiming() && !io.vision_ready_) {
+                summary.vision_aiming_ok = false;
+            }
+            if (now > aim_start + 1e-9 && io.aim.State() == VisionAimState::Disabled) {
+                summary.vision_aiming_ok = false;
+            }
+        }
+        if (io.unlocks > recorded_unlocks) {
+            recorded_unlocks = io.unlocks;
+            summary.unlock_errors.push_back(std::fabs(io.pre_unlock_yaw_rad));
+            summary.unlock_states.push_back(io.pre_unlock_state);
+            if (in_aim) {
+                in_aim = false;
+                summary.aim_durations.push_back(now - aim_start);
+                summary.aim_ramps.push_back(io.vision_ramp_to - ramps_at_aim);
+            }
+        }
+        now += 0.01;
+        summary.total_seconds = now;
+    }
+    return summary;
+}
+
+void TestFiveO() {
+    // 1. VisionAimOutput.done 边界。
+    {
+        VisionAimRig rig;
+        VisionAimOutput out = rig.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && !out.done,
+              "5o done false while WaitSettle");
+        out = rig.Step(100);
+        Check(out.state == VisionAimState::WaitDelay && !out.done,
+              "5o done false while WaitDelay");
+        out = rig.Step(150);
+        Check(out.state == VisionAimState::Collect && !out.done,
+              "5o done false when entering Collect");
+        rig.SetFrame(0.001f, VisionDirection::Center);
+        out = rig.Step(10);
+        Check(out.state == VisionAimState::Collect && !out.done,
+              "5o done false while collecting the first frame");
+    }
+    {
+        VisionAimRig aligned;
+        VisionAimOutput out = aligned.FeedWindow(0.001f, VisionDirection::Center);
+        Check(out.state == VisionAimState::Hold && out.aligned && out.done,
+              "5o done true in aligned Hold");
+    }
+    {
+        VisionAimRig off_dir;
+        VisionAimOutput out = off_dir.FeedWindow(0.001f, VisionDirection::Left);
+        Check(out.state == VisionAimState::Hold && !out.aligned && out.done,
+              "5o done true in Hold within tolerance with direction not Center");
+    }
+    {
+        VisionAimRig moves;
+        VisionAimOutput out{};
+        bool pre_ok = true;
+        for (int i = 0; i < 3; ++i) {
+            out = moves.FeedWindow(0.03125f, VisionDirection::Left);
+            pre_ok = pre_ok && out.set_target && out.state == VisionAimState::WaitSettle && !out.done;
+            moves.in.yaw_target = out.target_rad;
+        }
+        out = moves.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(pre_ok && !out.set_target && out.state == VisionAimState::Hold &&
+                  out.event == VisionAimEvent::Stopped && out.done,
+              "5o done true after three moves give up into Hold");
+    }
+    {
+        VisionAimRig dead;
+        dead.in.yaw_target = 10.0;
+        dead.in.yaw_min = -10.0;
+        dead.in.yaw_max = 10.0;
+        VisionAimOutput out = dead.FeedWindow(0.03125f, VisionDirection::Left);
+        Check(!out.set_target && out.state == VisionAimState::Hold && out.done &&
+                  out.event == VisionAimEvent::Stopped,
+              "5o done true after soft-limit give up into Hold");
+    }
+    {
+        VisionAimRig stalled;
+        stalled.in.yaw_settled = false;
+        VisionAimOutput out{};
+        bool wait_ok = true;
+        for (int i = 0; i < 801; ++i) {
+            out = stalled.Step(10);
+            wait_ok = wait_ok && out.state == VisionAimState::WaitSettle && !out.done;
+        }
+        Check(wait_ok, "5o done stays false during the 8 s settle wait");
+        out = stalled.Step(10);
+        Check(out.state == VisionAimState::Hold && out.event == VisionAimEvent::Stopped && out.done,
+              "5o done true after the 8 s settle timeout enters Hold");
+    }
+    {
+        VisionAimRig zero;
+        zero.in.gain = 0.0;
+        VisionAimOutput out = zero.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && out.done,
+              "5o done true immediately when gain is zero");
+        VisionAimRig offline;
+        offline.in.vision.online = false;
+        out = offline.Step(10);
+        Check(out.state == VisionAimState::WaitSettle && out.done,
+              "5o done true immediately when vision is offline");
+        out = offline.Step(10);
+        Check(out.done, "5o done stays true while vision remains offline");
+    }
+    {
+        VisionAimRig missing;
+        missing.in.vision.has_target = false;
+        missing.in.vision.frame.state = 0;
+        VisionAimOutput out = missing.Step(0);
+        bool early_ok = !out.done;
+        for (int i = 0; i < 29; ++i) {
+            out = missing.Step(10);
+            early_ok = early_ok && !out.done;
+        }
+        Check(early_ok, "5o done false while no-target duration is below 300 ms");
+        out = missing.Step(10);
+        Check(out.done, "5o done true at 300 ms of no target");
+        missing.SetFrame(0.0f, VisionDirection::Center);
+        out = missing.Step(10);
+        Check(!out.done, "5o valid target clears the no-target grace timer");
+        missing.in.vision.has_target = false;
+        missing.in.vision.frame.state = 0;
+        bool restarted_ok = true;
+        for (int i = 0; i < 29; ++i) {
+            out = missing.Step(10);
+            restarted_ok = restarted_ok && !out.done;
+        }
+        Check(restarted_ok && !out.done, "5o no-target grace restarts below 300 ms after recovery");
+        out = missing.Step(10);
+        Check(out.done, "5o no-target grace reaches 300 ms again after recovery");
+    }
+    {
+        VisionAimRig mismatch;
+        mismatch.in.vision.dir_sign_mismatch = true;
+        VisionAimOutput out = mismatch.Step(0);
+        bool early_ok = !out.done;
+        for (int i = 0; i < 29; ++i) {
+            out = mismatch.Step(10);
+            early_ok = early_ok && !out.done;
+        }
+        Check(early_ok, "5o done false while dir_sign_mismatch is below 300 ms");
+        out = mismatch.Step(10);
+        Check(out.done, "5o done true at 300 ms of dir_sign_mismatch");
+        mismatch.in.vision.dir_sign_mismatch = false;
+        out = mismatch.Step(10);
+        Check(!out.done, "5o clearing dir_sign_mismatch resets the grace timer");
+    }
+
+    // 2. CommandSalvo(4)：每发等视觉 Hold 再解锁，0.22°（<0.30° 滞环）发间偏移每发拉回。
+    {
+        VisionAutoIo io;
+        io.drift_on_unlock = Radians(0.22);
+        DartInventory inventory;
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandSalvo(4), "5o salvo(4) accepted for vision auto aim");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                  sequence.Shots() == 4 && inventory.Remaining() == 0 && io.unlocks == 4,
+              "5o salvo(4) completes with per-shot vision aim and no fault");
+        Check(s.vision_aiming_ok && s.aim_entry_errors.size() == 4 &&
+                  s.unlock_errors.size() == 4 && s.unlock_states.size() == 4 &&
+                  s.aim_durations.size() == 4 && s.aim_ramps.size() == 4,
+              "5o salvo(4) enters vision Aim once per shot");
+        bool entry_ok = Near(s.aim_entry_errors[0], 0.0, 1e-4) && s.aim_ramps[0] == 0;
+        bool drift_ok = true;
+        bool corrected_ok = true;
+        bool duration_ok = s.aim_durations[0] >= 0.25;
+        for (std::size_t i = 1; i < s.aim_entry_errors.size(); ++i) {
+            drift_ok = drift_ok && Near(s.aim_entry_errors[i], Radians(0.22), 1e-4) &&
+                s.aim_entry_errors[i] > kVisionAimTolerance &&
+                s.aim_entry_errors[i] < kVisionAimReacquireRad;
+            corrected_ok = corrected_ok && s.aim_ramps[i] >= 1;
+            duration_ok = duration_ok && s.aim_durations[i] >= 0.5;
+        }
+        Check(entry_ok, "5o salvo first shot starts aligned without a ramp");
+        Check(drift_ok, "5o salvo inter-shot drift is 0.22 deg inside the 0.30 deg reacquire hysteresis");
+        Check(corrected_ok, "5o salvo shots 2..4 each issue a vision correction");
+        Check(duration_ok, "5o salvo each shot waits for the vision settle-delay-collect cycle");
+        bool error_ok = true;
+        bool hold_ok = true;
+        for (std::size_t i = 0; i < s.unlock_errors.size(); ++i) {
+            error_ok = error_ok && s.unlock_errors[i] <= kVisionAimTolerance + 1e-6;
+            hold_ok = hold_ok && s.unlock_states[i] == VisionAimState::Hold;
+        }
+        Check(error_ok && hold_ok,
+              "5o salvo every shot unlocks only in vision Hold within tolerance");
+    }
+
+    // 3. CommandFire / CommandFireAndReload / 比赛 CommandSalvo(1) 都等待视觉。
+    {
+        VisionAutoIo io;
+        io.aim_point = io.gain * Radians(0.5);
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o CommandFire accepted for vision auto aim");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && s.aim_ramps.size() == 1 &&
+                  s.aim_ramps[0] == 1 && s.unlock_errors.size() == 1 &&
+                  s.unlock_errors[0] <= kVisionAimTolerance + 1e-6 &&
+                  s.unlock_states.size() == 1 && s.unlock_states[0] == VisionAimState::Hold,
+              "5o CommandFire waits for vision correction before unlocking");
+    }
+    {
+        VisionAutoIo io;
+        io.aim_point = io.gain * Radians(0.5);
+        DartInventory inventory;
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFireAndReload(), "5o CommandFireAndReload accepted for vision auto aim");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  inventory.Remaining() == 3 && io.unlocks == 1 && s.vision_aiming_ok &&
+                  s.unlock_errors.size() == 1 &&
+                  s.unlock_errors[0] <= kVisionAimTolerance + 1e-6 &&
+                  s.unlock_states.size() == 1 && s.unlock_states[0] == VisionAimState::Hold,
+              "5o CommandFireAndReload waits for vision before firing and reloads");
+    }
+    {
+        VisionAutoIo io;
+        io.aim_point = io.gain * Radians(0.5);
+        io.state.competition = true;
+        io.state.referee_online = true;
+        io.state.gate_open = true;
+        io.state.launch_allowed = true;
+        DartInventory inventory;
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandSalvo(1), "5o match CommandSalvo(1) accepted for vision auto aim");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  inventory.Remaining() == 3 && io.unlocks == 1 && s.vision_aiming_ok &&
+                  s.unlock_errors.size() == 1 &&
+                  s.unlock_errors[0] <= kVisionAimTolerance + 1e-6 &&
+                  s.unlock_states.size() == 1 && s.unlock_states[0] == VisionAimState::Hold,
+              "5o match CommandSalvo(1) waits for vision before unlocking");
+    }
+
+    // 4. 回退与防阻塞：离线、无目标 0.3 s、符号矛盾、gain=0、放弃、超时均无故障完成。
+    {
+        VisionAutoIo io;
+        io.online = false;
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o offline CommandFire accepted");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && io.vision_ramp_to == 0 &&
+                  s.aim_durations.size() == 1 && s.aim_durations[0] <= 0.05,
+              "5o offline vision falls back immediately without fault");
+    }
+    {
+        VisionAutoIo io;
+        io.has_target = false;
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o no-target CommandFire accepted");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && io.vision_ramp_to == 0 &&
+                  s.aim_durations.size() == 1 && s.aim_durations[0] >= 0.29 &&
+                  s.aim_durations[0] <= 0.35,
+              "5o sustained no-target waits the 300 ms grace then fires without fault");
+    }
+    {
+        VisionAutoIo io;
+        io.dir_sign_mismatch = true;
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o mismatch CommandFire accepted");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && io.vision_ramp_to == 0 &&
+                  s.aim_durations.size() == 1 && s.aim_durations[0] >= 0.29 &&
+                  s.aim_durations[0] <= 0.35,
+              "5o sustained dir_sign_mismatch waits the 300 ms grace then fires without fault");
+    }
+    {
+        VisionAutoIo io;
+        io.gain = 0.0;
+        io.fixed_yaw_rad = Radians(1.0);
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o gain=0 CommandFire accepted");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && io.vision_ramp_to == 0 &&
+                  s.aim_durations.size() == 1 && s.aim_durations[0] <= 0.05,
+              "5o gain=0 falls back immediately without moving yaw or faulting");
+    }
+    {
+        VisionAutoIo io;
+        io.converge = false;
+        io.fixed_yaw_rad = Radians(1.0);
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o give-up CommandFire accepted");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && io.vision_ramp_to == 3 &&
+                  s.aim_durations.size() == 1 && s.aim_durations[0] >= 1.0 &&
+                  s.aim_durations[0] < 5.0 && s.unlock_errors.size() == 1 &&
+                  s.unlock_errors[0] > kVisionAimTolerance &&
+                  s.unlock_states.size() == 1 && s.unlock_states[0] == VisionAimState::Hold,
+              "5o three-move vision give-up fires from the current position without fault");
+    }
+    {
+        VisionAutoIo io;
+        io.converge = false;
+        io.fixed_yaw_rad = Radians(1.0);
+        io.yaw_target = 100.0;
+        io.yaw_pos = 100.0;
+        io.yaw_max = 100.0;
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o soft-limit CommandFire accepted");
+        const VisionFlowSummary s = RunVisionFlow(io, sequence);
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1 && s.vision_aiming_ok && io.vision_ramp_to == 0 &&
+                  s.aim_durations.size() == 1 && s.aim_durations[0] < 0.5 &&
+                  s.unlock_states.size() == 1 && s.unlock_states[0] == VisionAimState::Hold,
+              "5o soft-limit give-up fires from the current position without fault");
+    }
+    {
+        VisionAutoIo io;
+        io.aim_point = io.gain * Radians(1.0);
+        io.yaw_move_ticks = 160;
+        DartInventory inventory;
+        inventory.ResetManual();
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandFire(), "5o timeout CommandFire accepted");
+        double now = 0.0;
+        double aim_start = -1.0;
+        double ramp_time = -1.0;
+        double unlock_time = -1.0;
+        int recorded_unlocks = io.unlocks;
+        int prev_ramps = 0;
+        bool ramps_after_five = false;
+        for (int tick = 0; tick < 60000 && sequence.Busy() && now < 30.0; ++tick) {
+            io.Step(now, sequence);
+            if (aim_start < 0.0 && std::string(sequence.StepName()) == "瞄准：等 yaw / pitch 到位") {
+                aim_start = now;
+                io.HoldYawUnsettled(461);
+            }
+            if (io.vision_ramp_to > prev_ramps) {
+                prev_ramps = io.vision_ramp_to;
+                ramp_time = now;
+                if (now >= 5.0 - 1e-9) { ramps_after_five = true; }
+            }
+            if (io.unlocks > recorded_unlocks) {
+                recorded_unlocks = io.unlocks;
+                unlock_time = now;
+            }
+            now += 0.01;
+        }
+        Check(!sequence.Busy() && sequence.Fault() == SafetyFault::None && sequence.Shots() == 1 &&
+                  io.unlocks == 1,
+              "5o vision timeout still fires without NotAimed or Timeout");
+        Check(aim_start >= 0.0 && ramp_time >= 0.0 && Near(ramp_time - aim_start, 4.90, 0.05) &&
+                  io.vision_ramp_to == 1 && !ramps_after_five,
+              "5o vision issues one RampTo at 4.9 s and none after the 5.0 s timeout");
+        Check(unlock_time >= aim_start + 6.4 && unlock_time <= aim_start + 6.6,
+              "5o after vision timeout the sequence waits for the issued yaw move to settle at 6.5 s");
+    }
+
+    // 5. 比赛闸门在 Aim 步中途关闭：FireBlocker 拦 GateClosed，未解锁。
+    {
+        VisionAutoIo io;
+        io.state.competition = true;
+        io.state.referee_online = true;
+        io.state.gate_open = true;
+        io.state.launch_allowed = true;
+        DartInventory inventory;
+        LaunchSequence sequence(io, inventory);
+        Check(sequence.CommandSalvo(1), "5o gate-close scenario accepts match salvo(1)");
+        double now = 0.0;
+        bool closed_in_aim = false;
+        for (int tick = 0; tick < 60000 && sequence.Busy(); ++tick) {
+            io.Step(now, sequence);
+            if (!closed_in_aim && std::string(sequence.StepName()) == "瞄准：等 yaw / pitch 到位") {
+                io.state.gate_open = false;
+                closed_in_aim = true;
+            }
+            now += 0.01;
+        }
+        Check(closed_in_aim && !sequence.Busy() && sequence.Fault() == SafetyFault::GateClosed &&
+                  io.unlocks == 0 && sequence.Shots() == 0,
+              "5o gate closing during vision Aim fails GateClosed without unlocking");
+    }
+
+    // 6. Cock / Load / Decock / Probe / FetchTest 全程 VisionAiming()==false。
+    {
+        VisionAutoIo idle_io;
+        DartInventory idle_inventory;
+        LaunchSequence idle_sequence(idle_io, idle_inventory);
+        Check(!idle_sequence.VisionAiming(), "5o idle sequence is not VisionAiming");
+    }
+    {
+        const auto check_no_vision_aiming = [&](VisionAutoIo &io, LaunchSequence &sequence,
+                                                bool accepted, const char *label) {
+            double now = 0.0;
+            bool aiming_seen = false;
+            bool disabled_ok = true;
+            for (int tick = 0; tick < 20000 && sequence.Busy(); ++tick) {
+                io.Step(now, sequence);
+                aiming_seen = aiming_seen || sequence.VisionAiming();
+                disabled_ok = disabled_ok && io.aim.State() == VisionAimState::Disabled;
+                now += 0.01;
+            }
+            Check(accepted && !sequence.Busy() && sequence.Fault() == SafetyFault::None &&
+                      !aiming_seen && disabled_ok,
+                  label);
+        };
+        {
+            VisionAutoIo io;
+            io.state.latch_state = LatchState::Released;
+            io.state.slider = kCockPosition;
+            DartInventory inventory;
+            inventory.ResetManual();
+            Check(inventory.Fire(), "5o non-Aim cock inventory consumed");
+            LaunchSequence sequence(io, inventory);
+            const bool accepted = sequence.CommandCock();
+            check_no_vision_aiming(io, sequence, accepted,
+                                   "5o CommandCock never enables VisionAiming");
+        }
+        {
+            VisionAutoIo io;
+            DartInventory inventory;
+            Check(inventory.Fire(), "5o non-Aim load inventory consumed");
+            LaunchSequence sequence(io, inventory);
+            const bool accepted = sequence.CommandLoad();
+            check_no_vision_aiming(io, sequence, accepted,
+                                   "5o CommandLoad never enables VisionAiming");
+        }
+        {
+            VisionAutoIo io;
+            DartInventory inventory;
+            LaunchSequence sequence(io, inventory);
+            const bool accepted = sequence.CommandDecock();
+            check_no_vision_aiming(io, sequence, accepted,
+                                   "5o CommandDecock never enables VisionAiming");
+        }
+        {
+            VisionAutoIo io;
+            io.state.latch_state = LatchState::Unknown;
+            DartInventory inventory;
+            LaunchSequence sequence(io, inventory);
+            const bool accepted = sequence.CommandProbe();
+            check_no_vision_aiming(io, sequence, accepted,
+                                   "5o CommandProbe never enables VisionAiming");
+        }
+        {
+            VisionAutoIo io;
+            DartInventory inventory;
+            inventory.ResetManual();
+            LaunchSequence sequence(io, inventory);
+            const bool accepted = sequence.CommandFetchTest();
+            check_no_vision_aiming(io, sequence, accepted,
+                                   "5o CommandFetchTest never enables VisionAiming");
+        }
+    }
+}
+
 int main() {
     TestDualYaw();
     TestDelayedPrefetchRegression();
@@ -7709,6 +8335,7 @@ int main() {
     TestFiveJ();
     TestFiveK();
     TestFiveM();
+    TestFiveO();
     std::printf("PASS: %d checks\n", checks);
     return 0;
 }

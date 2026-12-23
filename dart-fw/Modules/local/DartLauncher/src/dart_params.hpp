@@ -199,6 +199,9 @@ constexpr std::uint32_t kVisionAimCollectTimeoutMs = 600; // 3 帧采集超时�
 constexpr std::uint32_t kVisionAimSettleTimeoutMs = 8000; // 未停稳累计超时。
 constexpr std::uint32_t kVisionAimMaxMoves = 3; // 单轮最多修正次数。
 constexpr double kVisionYawSpeed = kYawCenterSpeed; // 输出轴 rad/s，RampTo 限速。
+// 任务 5o：自动“瞄准”步视觉等待上限 s（严格小于 kAimTimeout）与在线不可用宽限 ms。
+constexpr double kVisionAutoAimTimeout = 5.0;
+constexpr std::uint32_t kVisionAimUnavailableGraceMs = 300;
 constexpr double kPitchTolerance = 0.0005; // m，待标定。
 constexpr double kPitchVelocityTolerance = 0.002; // m/s，待标定。
 constexpr double kServoTolerance = Radians(1.5); // rad，待标定。

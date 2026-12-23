@@ -208,6 +208,7 @@ DC+ 接 C 板 8 针口第 4 针（3.3 V），DC− 接 PWM 第 3 列 A3（地）
 ### 四发半自动 / 连发流程
 
 开机库存按四发满装初始化：发射座、磁铁预持位、右镖座、左镖座各一发（`ResetFull`）。第 1、2 发使用发射座和磁铁预持镖，不触发去镖座取镖；第 2 发打完才第一次摆臂去右侧镖座取第 3 发。
+任务 5o 起每发发射流程的“瞄准：等 yaw / pitch 到位”步都会等待视觉 yaw 对中（最多 5 s，回退/超时仍按当前位发射），四发连发、半自动单发、无换弹自动单发与比赛自动发射统一生效，详见下文“自动发射前视觉 yaw 对中（任务 5o）”。
 
 - **半自动（逐发）**：自动模式下拨轮正向保持 2 s（`prepare_request`）先自动归零（未回零时按瞄准→滑块顺序）并装填上膛第 1 发，停在待发态；左拨杆每次从中拨到上（`fire`）发射 1 发，有余镖时自动换弹上膛下一发（取镖后摆臂直接回 `+2.2°`，不再先回 `0°` 再起步），拨回中等待下一次手势；最后一发后回空闲。
 - **连发（四发全自动）**：左拨杆中→下（`salvo`）一次启动，把剩余库存连续打完，库存归零后结束。
@@ -311,7 +312,7 @@ Dart cal crank=1800us/1.11919rad slider=-0.20300m arm=-24.04deg home=1/1
 - 开赛时有轴没回零就自动回零（`kMatchAutoHome`，兜底。准备阶段应该用遥控器回好：pitch 回零靠堵转，
   起点离上端太远会误判零点）。回零、上膛、退膛、发射的请求被拒绝后，隔 `kMatchRequestInterval`（2 s）才重发。
 - 回零好、有镖、比赛剩余时间大于 `kMatchCockCutoff`（40 s）：自动上膛。
-- 上着膛、闸门全开、发射机构上有镖：自动发射，瞄准到位由发射流程里的“瞄准”一步等。选手端的发射指令不用等。
+- 上着膛、闸门全开、发射机构上有镖：自动发射，瞄准到位由发射流程里的“瞄准”一步等（任务 5o 起该步同时等待视觉 yaw 对中，最多 5 s；等待期间闸门关闭仍由 `FireBlocker` 拦 `GateClosed`）。选手端的发射指令不用等。
 - 3c 四发换弹闭环：自动上膛时若发射座为空且仍有余镖（`kReloadInstalled`），适配层调用 `CommandLoad()` 完成换弹装填第 2~4 发，发射座已有镖则调用 `CommandCock()`；比赛中 `fire` 走 `CommandSalvo(1)`（发射并自动装填/预取下一发），闸门保持全开时依次打完 4 发直至库存归零。`CommandLoad()` 记为上膛流程（`Cocking()`），结算时正在跑的装填不中途取消，锁住后再退膛。`Latched && !seated && darts>0` 时仍按既有语义不发射也不再空上膛（已知边界，未改）。
 - 剩余时间不超过 `kMatchDecockLead`（20 s）、还上着膛、闸门又没全开：自动退膛，保证进结算前退完
   （退膛实测约 17 s）。闸门全开时发射优先；上着膛但发射不了（镖不在位）也退膛。
@@ -444,7 +445,9 @@ C 板 USB CDC 同一串口同时承载 DartStudio 的 `0xAA 0x55` 帧和视觉�
 `HostFrameParser` 逐字节滑窗解复用。视觉协议修订版见 `plans/vision-protocol-v1.1.md`。
 视觉状态本身始终**不触发 `SafetyFault`**，也不阻塞手动/半自动/连发/比赛流程：离线、无目标、CRC 错、
 字段非法或 `dir_sign_mismatch` 都不会改变任何安全/控制行为。任务 5k 只做只读接入；任务 5m 在门控允许且
-增益非 0 时才把视觉 `yaw` 增量换算成 yaw 目标（2026-12-20 台架标定后默认 `VisionYawGain=945`，在线写 0 可冻结，见下文“视觉 yaw 增量闭环瞄准”）。
+增益非 0 时才把视觉 `yaw` 增量换算成 yaw 目标（2026-12-20 台架标定后默认 `VisionYawGain=945`，在线写 0 可冻结，见下文“视觉 yaw 增量闭环瞄准”）；
+任务 5o 起自动模式每次发射的“瞄准：等 yaw / pitch 到位”步也会在自动发射前等待视觉 yaw 对中（5 s 超时、
+无目标 300 ms 宽限，离线/未标定/放弃/超时均不阻塞发射，见下文“自动发射前视觉 yaw 对中（任务 5o）”）。
 
 - `src/vision_frame.{hpp,cpp}`：纯 C++17 编解码与跟踪。`DecodeVisionFrame` 校验帧头、CRC16-Modbus、
   `state<=1`、`direction<=2`、`distance_mode<=2`、`isfinite(yaw)` 且 `|yaw|<=π+1e-4`；非法帧不改写输出。
@@ -512,10 +515,12 @@ Dart vis on=1 st=1 yaw=0.0436(2.50deg) dir=1 dist=0 toff=100 age=3ms ok=12 inv=0
 
 **门控（`allow`）**：`kYawInstalled && yaw_.Axis().Homed() && !Homing(yaw) && (manual || automatic) &&
 fault==None && !estop && (remote_online || match_override) && !leave_manual &&
-((manual && group==Aim && yaw_rate==0) || automatic) && !sequence_.Busy()`。
-不满足（无力、故障、急停、未回零/回零中、手动非瞄准组、手动 yaw 摇杆输入、流程忙、遥控离线且非比赛接管、
-离开手动拍）→ 状态机 `Reset()` 到 `Disabled`，不改 yaw 目标；手动摇杆由既有 `Jog` 接管，松手回中后重新从
-`WaitSettle` 开始。参数版本变化（`CommitParams` 切换）时也 `Reset()`，新增益立即生效。
+((manual && group==Aim && yaw_rate==0) || automatic) &&
+(!sequence_.Busy() || (automatic && sequence_.VisionAiming()))`。
+任务 5o 仅新增自动发射“瞄准”步窗口 `VisionAiming()`；手动模式仍只在 `!sequence_.Busy()` 时运行，行为不变。
+不满足（无力、故障、急停、未回零/回零中、手动非瞄准组、手动 yaw 摇杆输入、流程忙且不在自动 Aim 窗口、
+遥控离线且非比赛接管、离开手动拍）→ 状态机 `Reset()` 到 `Disabled`，不改 yaw 目标；手动摇杆由既有 `Jog`
+接管，松手回中后重新从 `WaitSettle` 开始。参数版本变化（`CommitParams` 切换）时也 `Reset()`，新增益立即生效。
 
 **状态机口径（5 状态）**：
 - `Disabled`：`allow==false`，清帧窗/计时/`moves_`/`aligned_`/`give_up_`，不动 yaw 目标；`allow==true` → `WaitSettle`。
@@ -563,6 +568,46 @@ fault==None && !estop && (remote_online || match_override) && !leave_manual &&
 5. 闭环方向验证：固定 `+2.0°` 目标、使用默认 `+945`（或按标定增益）：yaw 目标移动 `gain*2°` 对应量（945 → 约 33.0 输出 rad ≈ 5.25 圈；旧几何参考 949.5 → 约 33.1 rad ≈ 5.27 圈；先小角度/小增益防撞限位）；用 `[` 把假视觉 yaw 逐步降到 0，确认再等延迟+3 帧后判到位、目标不再变化；用 `]` 加到 +2.5° 确认 >0.30° 后重新修正；`s`/`p` 验证保持；`yaw=-2°` 验证反向；写新参数后无需切模式即可重新开始。
 6. 软限位/死顶：接近软限位一侧给同向大误差，确认目标夹在 `Minimum()/Maximum()`、不反复重设同一目标、进入停止且无故障；反向误差可回退；电机无持续顶限位异响/过热（异常立即切无力）。
 7. 日志/遥测：`Dart vis` 行不变；`TelemetryVision` 26 B、`TelemetryFast` 103 B 不变；新日志 ≤64 B；无新增 `SafetyFault`。当前默认已回写 945；若再次标定，按阶段 5 回写 `kVisionYawGain` 并重建，记录新 ELF SHA-256。
+
+### 自动发射前视觉 yaw 对中（任务 5o）
+
+自动模式四条发射路径（四发全自动连发、四发半自动单发、无换弹自动单发、比赛自动发射）都经过
+`FireSteps()` 的 `Action::Aim`（“瞄准：等 yaw / pitch 到位”），因此统一在发射前等待视觉 yaw 对中。
+`FireSteps()` 的四步结构、88 步连发中文步骤名、手动 Aim、`Aimed()`、`FireBlocker()`、`Unlock` 与
+`SafetyFault` 语义均未改；视觉本身仍不产生任何 `SafetyFault`。
+
+- **运行窗口**：`LaunchSequence::VisionAiming()` = `has_current_ && current_.action == Action::Aim &&
+  elapsed_ < kVisionAutoAimTimeout`（`kVisionAutoAimTimeout=5.0 s`，纯常量，严格小于 `kAimTimeout=20 s`）。
+  `UpdateVisionAim()` 门控改为 `(!sequence_.Busy() || (automatic && sequence_.VisionAiming()))`，其余 5m
+  门控不变。`Cock/Load/Decock/Probe/FetchTest`、`Standby/Unlock/Flight` 等步骤全程 `VisionAiming()==false`，
+  视觉状态机自动 `Reset()`；每发进入 `Action::Aim` 都从 `WaitSettle` 重新采样，不受上一发 `Hold` 的
+  0.30° 再捕获滞环屏蔽（发间 0.22° 偏移也会被主动拉回）。
+- **等待与结束判据**：`Condition::Aimed` 改为 `io_.Aimed() && (elapsed_ >= kVisionAutoAimTimeout ||
+  io_.VisionAimReady())`。`LauncherIo::VisionAimReady()` 默认 `true`（无视觉实现不阻塞），
+  `LauncherHardware` 覆写为上一拍 `UpdateVisionAim()` 缓存的 `vision_aim_ready_`，由
+  `VisionAimOutput.done` 产生：进入 `Hold`（含 3 帧 `|avg|≤0.15°`、`direction!=0`、3 次放弃、软限位放弃、
+  8 s 未停稳放弃）立即为真；`gain==0` 或 `!online` 立即为真；在线但 `!has_target` 或
+  `dir_sign_mismatch` 连续满 `kVisionAimUnavailableGraceMs=300 ms` 才为真；`WaitSettle/WaitDelay/Collect`
+  为假。进 `Hold` 即本轮视觉结束，不额外等 BIAO 的 1 s `direction==0` 计时。
+- **超时收口**：`elapsed_ >= 5.0 s` 后 `VisionAiming()` 变假，下一拍视觉 `Reset()` 不再下发新 `RampTo`，
+  边沿打印 39 B 短日志“自动视觉超时，按当前位发射”；`Action::Aim` 继续等电机把已下发目标走完
+  （`io_.Aimed()`），再进 `Unlock`，不会误报 `NotAimed` 或 `Timeout`。`kVisionAutoAimTimeout` 与
+  `kVisionAimUnavailableGraceMs` 为 `dart_params.hpp` 纯常量，不新增 `ParamId`、不改 `SchemaHash`；
+  在线写 `ParamId 45 VisionYawGain=0` 仍可冻结手动与自动视觉。
+- **回退矩阵**：视觉已对准约 0.3~0.5 s 放行；发间 0.5°~1.5° 漂移通常 1 次修正约 1.2~1.8 s、2~3 次约
+  2.5~4.5 s；离线立即放行；持续无目标或符号矛盾 0.3 s 后放行；`gain=0` 立即放行；3 次未收敛/软限位/
+  8 s 未停稳放弃后按当前位放行；5 s 超时等电机停稳后放行。以上均无 `SafetyFault`。比赛等待视觉期间
+  闸门关闭，`Unlock` 仍被 `FireBlocker` 拦 `GateClosed` 且不发射。
+- **台架验收（烧录由用户做；烧录/断电前先退膛、解除储能、手离机构、前方无人，异常随时右拨杆下无力）**：
+  1. 先无镖空发 + `fake_vision.py`：自动连发/半自动单发前人工偏 yaw 1°~2° 或按 `]` 注入偏移，确认
+     进入“瞄准：等 yaw / pitch 到位”后自动 `RampTo` 拉回并停稳才解锁，`Dart step` 无故障。
+  2. 用假视觉在装填/飞行期每发注入 0.5°~1.0° 发间偏移，确认第 2~4 发每发前都重新修正；核对
+     `Dart vis` 与遥测，日志出现“自动视觉超时，按当前位发射”时仍顺利发射且无故障。
+  3. 逐项验证回退：`p` 离线、`s` 持续无目标（0.3 s 后放行）、符号矛盾、`ParamId 45` 写 0、同向软限位、
+     `--wave sweep` 模拟不收敛触发 5 s 超时，均应完成发射且 `Fault()==None`。
+  4. 比赛模式开闸自动发射前视觉修正正常；在 `Action::Aim` 等待期间关闸，确认拦 `GateClosed` 且未解锁。
+  5. 实车四发连发用 DartStudio 50 Hz 记录 `telemetry.jsonl`，确认每发前 yaw 拉回 `≤0.15°` 后解锁、
+     全程 `fault=0`、`homed_mask=31`；复测手动 Aim 组 5m 点动/收敛/离线/符号矛盾与装填/退膛/回零不变。
 
 ## 状态打印
 

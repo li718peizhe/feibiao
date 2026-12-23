@@ -16,6 +16,7 @@ void VisionAim::Reset() {
     frames_ = 0;
     direction_ = VisionDirection::Center;
     moves_ = 0;
+    unavailable_ms_ = 0;
     give_up_ = false;
     aligned_ = false;
 }
@@ -48,6 +49,11 @@ VisionAimOutput VisionAim::Update(const VisionAimInput &in) {
     if (state_ == VisionAimState::Disabled) { EnterWaitSettle(now); }
     const std::uint32_t dt = now - last_ms_;
     last_ms_ = now;
+    if (!in.vision.online || !in.vision.has_target || in.vision.dir_sign_mismatch) {
+        unavailable_ms_ += dt;
+    } else {
+        unavailable_ms_ = 0;
+    }
     switch (state_) {
     case VisionAimState::Disabled:
         break;
@@ -177,6 +183,8 @@ VisionAimOutput VisionAim::Update(const VisionAimInput &in) {
     }
     out.state = state_;
     out.aligned = aligned_;
+    out.done = state_ == VisionAimState::Hold || in.gain == 0.0 || !in.vision.online ||
+        unavailable_ms_ >= kVisionAimUnavailableGraceMs;
     return out;
 }
 }

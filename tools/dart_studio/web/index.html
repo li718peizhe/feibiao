@@ -416,7 +416,7 @@
                 <div class="tension-gate-chips" id="tensionGateChips"></div>
                 <div class="tension-gate-reasons" id="tensionGateReasons">等待实时遥测…</div>
                 <div class="tension-group-hint">
-                  UI 遥测拿不到组别/摇杆状态：拉力闭环只在<b>手动 Aim 组（左拨杆上）+ 右摇杆回中</b>时动作；在滑块组/装弹组时 ParamId 48 仍会写入但 pitch 不动；切组、上膛或「停止闭环」会立即刹停。
+                  先上膛回顶（<b>latch=1</b>）、手动 Aim 组（<b>左拨杆上</b>）、摇杆回中，门控全绿后再点应用；切组/退膛/推摇杆会立即停且切回不会自启动，需重新应用。停止按钮（写 48=0）始终可点。
                 </div>
               </div>
 
@@ -1451,12 +1451,13 @@
       if (!d) return { items: [], all: false, reasons: ["无遥测数据"] };
       const items = [
         { label: "手动模式", ok: d.mode === 1 },
-        { label: "无故障", ok: d.fault === 0 },
-        { label: "已退膛且已放开", ok: d.latch_state === 2 },
+        { label: "瞄准组（左拨杆上）", ok: ((d.rc_switches >> 2) & 3) === 2 },
+        { label: "pitch 摇杆回中", ok: Math.abs(d.rc_right_y) <= 0.05 },
+        { label: "已上膛锁止", ok: d.latch_state === 1 },
         { label: "pitch 已回零", ok: (d.homed_mask & 4) !== 0 },
+        { label: "无故障/无急停/非比赛占用", ok: d.fault === 0 && (d.safety_flags & 6) === 0 },
         { label: "流程空闲", ok: (d.safety_flags & 32) === 0 },
         { label: "滑块未托持", ok: (d.safety_flags & 1) === 0 },
-        { label: "遥控在线", ok: d.fault !== 1 },
       ];
       const reasons = items.filter((item) => !item.ok).map((item) => item.label);
       return { items, all: reasons.length === 0, reasons };
@@ -1575,6 +1576,11 @@
     }
 
     function applyTensionTarget() {
+      const gate = computeTensionGate(lastFastTelemetry);
+      if (!gate.all) {
+        log(`拉力门控未满足，未下发：${gate.reasons.join("、")}`, "warn");
+        return;
+      }
       const value = tensionCandidateTarget();
       if (!Number.isFinite(value)) {
         log("拉力目标无效，未下发", "err");
@@ -1603,9 +1609,9 @@
         return { text: "触及软限位", cls: "warn" };
       }
       if (Math.abs(d.pitch_pos - d.pitch_target) > 0.0005 || Math.abs(d.pitch_vel) > 0.002) {
-        return { text: "等待停稳", cls: "accent" };
+        return { text: "连续调节中", cls: "accent" };
       }
-      return { text: "采样", cls: "accent" };
+      return { text: "终点确认中", cls: "accent" };
     }
 
     function updateTensionUI(d) {

@@ -63,6 +63,8 @@ public:
     bool SetTarget(double target);
     // 从反馈位置以 rate 单位/s 限速到终点，仅回零后可用。
     bool RampTo(double target, double rate);
+    // 连续斜坡：已在非 jog 斜坡中时只更新终点和限速、不重置当前目标；否则退回 RampTo。
+    bool TrackRamp(double target, double rate);
     // holding=true 时保持进入瞬间的位置 m 或 rad；重复进入不重采样，退出继续原目标。
     // 未回零时拒绝进入并返回 false；保持期间电流仍受正常上限约束。
     bool SetHolding(bool holding);

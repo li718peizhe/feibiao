@@ -559,7 +559,8 @@ void LauncherHardware::Tick(double now, double dt) {
         RefreshState(now);
         const ParamWriteGate gate = BuildParamGate();
         const std::uint32_t prev_params_version = applied_params_version_;
-        if (host_port_.CommitParams(gate, active_params_, applied_params_version_)) {
+        std::uint32_t tension_seq = 0;
+        if (host_port_.CommitParams(gate, active_params_, applied_params_version_, tension_seq)) {
             slider_left_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
             slider_right_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
             pitch_.Axis().SetGains(active_params_.pitch_pos, active_params_.pitch_speed);
@@ -569,6 +570,11 @@ void LauncherHardware::Tick(double now, double dt) {
             if (applied_params_version_ != prev_params_version) {
                 vision_aim_.Reset();
                 tension_aim_.Reset();
+            }
+            if (tension_seq != applied_tension_seq_) {
+                tension_aim_.Reset();
+                TensionArmOnSeqChange(tension_armed_, applied_tension_seq_, tension_seq,
+                                      active_params_.tension_target_n);
             }
         }
     }
@@ -809,6 +815,7 @@ ParamWriteGate LauncherHardware::BuildParamGate() const {
     gate.cocking = sequence_.Cocking();
     gate.decocking = sequence_.Decocking();
     gate.slider_must_hold = Safety::SliderMustHold(state_);
+    gate.group = command_.group;
     return gate;
 }
 
@@ -858,13 +865,25 @@ void LauncherHardware::UpdateVisionAim() {
 
 void LauncherHardware::UpdateTensionAim() {
     const std::uint32_t now_ms = LibXR::Timebase::GetMilliseconds();
-    const bool allow = kPitchInstalled && pitch_.Axis().Homed() && !Homing(pitch_.Axis()) &&
-        command_.mode == Mode::Manual && command_.group == ManualGroup::Aim &&
-        command_.pitch_rate == 0.0 && state_.latch_state == LatchState::Released &&
-        !sequence_.Busy() && !Safety::SliderMustHold(state_) &&
-        state_.fault == SafetyFault::None && !command_.estop && !command_.match_override &&
-        !command_.leave_manual && state_.remote_online &&
-        active_params_.tension_target_n > 0.0 && active_params_.tension_pitch_gain > 0.0;
+    TensionGateInput gi{};
+    gi.pitch_installed = kPitchInstalled;
+    gi.pitch_homed = pitch_.Axis().Homed();
+    gi.pitch_homing = Homing(pitch_.Axis());
+    gi.mode = command_.mode;
+    gi.group = command_.group;
+    gi.pitch_rate = command_.pitch_rate;
+    gi.latch_state = state_.latch_state;
+    gi.sequence_busy = sequence_.Busy();
+    gi.slider_must_hold = Safety::SliderMustHold(state_);
+    gi.fault = state_.fault;
+    gi.estop = command_.estop;
+    gi.match_override = command_.match_override;
+    gi.leave_manual = command_.leave_manual;
+    gi.remote_online = state_.remote_online;
+    gi.target_n = active_params_.tension_target_n;
+    gi.gain_m_per_n = active_params_.tension_pitch_gain;
+    const bool gate_ok = TensionGateOk(gi);
+    const bool allow = TensionArmAllow(tension_armed_, gate_ok);
     const TensionSnapshot rs485 = tension_rs485_.Read();
     const double force_left_n = (rs485.left.raw + kTensionLeftZeroRaw) * kTensionNPerRaw;
     const double force_right_n = (rs485.right.raw + kTensionRightZeroRaw) * kTensionNPerRaw;
@@ -883,15 +902,17 @@ void LauncherHardware::UpdateTensionAim() {
     in.left_age_ms = rs485.left.age_ms;
     in.right_age_ms = rs485.right.age_ms;
     in.pitch_settled = pitch_.Axis().Settled(kPitchTolerance, kPitchVelocityTolerance);
+    in.pitch_pos = pitch_.Axis().Position();
     in.pitch_target = pitch_.Axis().Target();
     in.pitch_min = pitch_.Axis().Minimum();
     in.pitch_max = pitch_.Axis().Maximum();
     const TensionAimOutput out = tension_aim_.Update(in);
-    if (out.set_target) { pitch_.Axis().RampTo(out.target_m, kTensionPitchSpeed); }
-    if (prev_tension_allow_ && !allow) {
-        if (pitch_.Axis().Homed() && !Homing(pitch_.Axis())) { pitch_.Axis().HoldPosition(); }
-        tension_aim_.Reset();
+    if (out.track_target) { pitch_.Axis().TrackRamp(out.target_m, out.speed_mps); }
+    const bool falling = prev_tension_allow_ && !allow;
+    if ((out.stop_hold || falling) && command_.pitch_rate == 0.0) {
+        pitch_.Axis().HoldPosition();
     }
+    if (falling) { tension_aim_.Reset(); }
     prev_tension_allow_ = allow;
     const double obs = 0.5 * (force_left_n + force_right_n);
     const double pitch_mm = pitch_.Axis().Position() * 1000.0;

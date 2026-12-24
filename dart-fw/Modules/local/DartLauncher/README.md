@@ -609,56 +609,80 @@ fault==None && !estop && (remote_online || match_override) && !leave_manual &&
   5. 实车四发连发用 DartStudio 50 Hz 记录 `telemetry.jsonl`，确认每发前 yaw 拉回 `≤0.15°` 后解锁、
      全程 `fault=0`、`homed_mask=31`；复测手动 Aim 组 5m 点动/收敛/离线/符号矛盾与装填/退膛/回零不变。
 
-### 拉力瞄准闭环（任务 5q）
+### 拉力瞄准闭环（任务 5q + 5r 修复）
 
-`src/tension_aim.{hpp,cpp}`：纯 C++17 状态机，固定成员、无动态分配，主机可测；按双端拉力观测均值
-把 `pitch` 丝杠自动调到目标拉力并保持。不参与发射/上膛/退膛/装填/比赛流程，不改 `Safety`/`FireBlocker`/
-`Aimed()`/`SliderMustHold`/`LockOpenAllowed`/`MatchFlow`/`ModeLogic`/`LaunchSequence` 判据，永不产生
-`SafetyFault`；不新增遥测帧/字段，不改 RS485/视觉协议。
+`src/tension_aim.{hpp,cpp}`：纯 C++17 状态机（`Disabled→Track→Confirm→Hold`），固定成员、无动态分配，主机可测；
+按双端拉力观测均值把 `pitch` 丝杠连续平滑调到目标拉力并保持。不参与发射/上膛/退膛/装填/比赛流程，
+不改 `Safety`/`FireBlocker`/`Aimed()`/`SliderMustHold`/`LockOpenAllowed`/`MatchFlow`/`ModeLogic`/
+`LaunchSequence` 判据，永不产生 `SafetyFault`；不新增遥测帧/字段，不改 RS485/视觉协议。
+5r 修复上膛态测力（映射表拉力都是 `Latched` 发射前预紧力）、连续调节顿挫、以及切组后残留 48 自启动。
 
 **参数（`ParamId 48..50`，`TunableParamStore`，仅 RAM；`47` 预留给 5p）**：
 
 | ParamId | 名称 | 默认 | 范围 | 说明 |
 |---:|---|---|---|---|
-| 48 | `kTensionTargetN` | `0` | `0..230` | 目标拉力 N；`0` = 关闭闭环（烧录后不主动动 pitch） |
+| 48 | `kTensionTargetN` | `0` | `0..230` | 目标拉力 N；`0` = 关闭闭环（烧录上电默认 0、武装清零） |
 | 49 | `kTensionAimToleranceN` | `1.5` | `0.5..10` | 到位/停止容差 N（大于 1.03 N 量化步进） |
-| 50 | `kTensionPitchGain` | `0.0025` | `0..0.010` | 步进增益 m/N；`0` = 冻结；默认欠松弛 |
+| 50 | `kTensionPitchGain` | `0.0025` | `0..0.010` | 目标超前增益 m/N；`0` = 冻结；默认欠松弛 |
 
 换算 `F_L=(raw_L+5)*2.06`、`F_R=(raw_R+4)*2.06` 与遥测引用 `dart_params.hpp` 同一组常量；双端观测均值
 `F_obs=0.5*(F_L+F_R)`（非合力）。`host_port.cpp` 的 `ParamList` 参数缓冲由 48 扩到 64（当前 41 项）。
 
-**门控（全部满足才动 pitch）**：pitch 已装、已回零且非回零中、手动模式、瞄准组且 `pitch_rate==0`、
-`latch==Released`（`Unknown` 不允许动，防断电前仍上着膛）、流程空闲且 `!SliderMustHold`、无故障/急停/
-比赛接管/离开手动、遥控在线、`48>0 && 50>0`。门控下降沿时若 pitch 已回零且非回零中立即
-`HoldPosition()` 刹停残留 `RampTo`，并 `Reset()` 状态机；参数版本变化也 `Reset()`。
-测力任一无效/零样本/年龄 >500 ms/采集超 1200 ms → `Hold/SensorStale`。
+**参数写入门控（5r 白名单）**：普通参数 `1..46` 的 `CanWriteParams` 原规则不变（`Latched` 仍全部拒绝）。
+`48..50` 走专用白名单 `BaseWriteAllowed`（无急停/比赛接管/忙/回零/上膛中/退膛中/滑块托持/故障，且
+`Powerless` 或 `Manual`）：非零 `48` 还要求 `Manual + Aim 组 + latch==Latched`；`48<=0`（停止）与 `49/50`
+只需基础空闲门控，任意锁止状态可写。普通写成功后 `pending_tension_only_=false`；拉力参数写入标
+`pending_tension_only_=true`，`CommitSwap` 对 `pending_tension_only_` 只查 `BaseWriteAllowed`（否则上膛写 48
+无法生效），写 `48` 时递增 `tension_target_seq_` 并在提交时透出。`ResetAll` 仍只按原 `CanWriteParams`。
 
-**闭环口径**：`UpdateVisionAim()` 之后、`sequence_.Tick()` 之前每 10 ms 调 `UpdateTensionAim()`。
-pitch 连续停稳 100 ms → 等 300 ms → 每轮采左右各 4 对新样本求平均（`F_obs`）；`|err|≤49` 判到位进
-`Hold` 不再追蠕变；否则 `delta=Clamp(-50*err, ±15 mm)`、`desired=Clamp(pitch_target+delta, Minimum, Maximum)`，
-方向为「目标 > 实测 → pitch 向下加力，目标 < 实测 → pitch 向上减力」，单步 `RampTo(desired, 0.010 m/s)`；
-夹在软限位仍超差 → `Hold/LimitHit`（不报故障）；未停稳累计 >4 s、14 步或总时长 ≥25 s → `Hold/Stopped`；
-`Hold` 后不再追蠕变，需门控下降沿/参数版本变化/重新应用（`Reset()`）才再动。
+**门控（全部满足才动 pitch）**：pitch 已装、已回零且非回零中、手动模式、瞄准组且 `pitch_rate==0`、
+`latch==Latched`（`Released`/`Unknown` 均不允许动 pitch）、流程空闲且 `!SliderMustHold`、无故障/急停/
+比赛接管/离开手动、遥控在线、`48>0 && 50>0`。**单次武装**：只有提交序号 `tension_target_seq_` 变化
+（写了 `48`）才把 `tension_armed_` 置为 `48>0`；门控任何一项不满足立即清 `tension_armed_`；
+切组/退膛/推摇杆后切回 Aim 组不会用旧 48 自动启动，必须重新应用（新写 48）。门控下降沿且
+`pitch_rate==0` 时 `HoldPosition()` 刹停并 `Reset()` 状态机（推摇杆时不覆盖手动点动）；`48=0` 停止
+始终可写并立即刹停；参数版本变化 `Reset()` 状态机但其它参数写入不误改武装。
+
+**连续闭环口径**：`UpdateVisionAim()` 之后、`sequence_.Tick()` 之前每 10 ms 调 `UpdateTensionAim()`。
+`MotorAxis::TrackRamp(target, rate)` 在已激活、非 jog 的斜坡中只更新终点和限速、不重置当前目标；
+`Manual()` 的 `Jog(0)` 不打断斜坡；`RampTo` 语义不变。`Track` 在新双站样本时取 `F_obs` 做 α=0.5 EMA，
+方向为「目标 > 实测 → pitch 向下加力，目标 < 实测 → pitch 向上减力」：
+`delta=Clamp(-gain*err, ±25 mm)`、`desired=Clamp(pitch_pos+delta, Minimum, Maximum)`、
+`speed=Clamp(|err|*0.00125 m/(s·N), 1.5 mm/s, 10 mm/s)` 输出给 `TrackRamp`。`|err|<=49` → `stop_hold`
+进入 `Confirm`：pitch 停稳连续 100 ms（未停稳累计 >4 s → `Stopped`）→ 等 200 ms（失稳重计）→ 采 3 对
+新双站样本求均值；`|target-obs_avg|<=49` → `Reached`；命中软限位 → `LimitHit`；否则最多再
+`kTensionMaxRefines=2` 次清 EMA 回 `Track` 柔和补调，第 3 次仍不过 → `Stopped`。`Track/Confirm` 共用
+测力校验：任一无效/零样本/年龄 >500 ms/无新双站样本 >1200 ms → `stop_hold+SensorStale`；总时长
+≥25 s → `stop_hold+Stopped`。`Hold` 后不追蠕变，需 `Reset()`（新写 48/门控下降沿/参数版本变化）。
 日志只在事件边沿（每次事件一行、≤64 B）：`拉力到位 ...`、`拉力触限 ...`、`拉力测力失效，闭环停止`、
 `拉力闭环停止 ...`。
 
-**DartStudio「拉力控制」页**：右栏新标签「拉力控制」（`#tabTension`）。距离滑条 15.0–25.0 m（0.1）与直输
-目标拉力两种模式，点「应用目标」才 `param_set 48`（不走 >50% 确认弹窗），「停止闭环」写 `48=0`；
-容差/增益在在线调参页 `tension` 分组（49/50）改。页面显示门控原因并灰置应用、左右力/双端观测均值
-（非合力）/目标/偏差/`pitch_pos`/`pitch_target`/状态徽章；内置 3 点占位映射表（16.2 m/164.8 N 靶心、
-21.4 m/179.5 N、22.39 m/185.5 N 地面落点）可编辑/增删/重置并存 `localStorage`，区间线性插值、两端
-2.83 / 3.35 N/m 外推并钳 220 N，显示占位口径黄条与外推提示；
-`est_pitch_mm=89.6-(target-164.8)/0.33 >95` 时橙色提示 15 m 可能不可达，闭环会停在 +95 mm 软限位不报错；
-「记录当前点」生成 CSV 行（时间、距离、pitch_pos、F_L、F_R、均值）。
+**DartStudio「拉力控制」页**：右栏标签「拉力控制」（`#tabTension`）。距离滑条 15.0–25.0 m（0.1）与直输
+目标拉力两种模式，点「应用目标」才 `param_set 48`（不走 >50% 确认弹窗；`applyTensionTarget()` 入口
+复查 8 项门控，不满足只 log 警告不下发），「停止闭环」写 `48=0` 且始终可点；容差/增益在在线调参页
+`tension` 分组（49/50）改。8 项门控：手动模式、瞄准组（左拨杆上）、pitch 摇杆回中（`|rc_right_y|<=0.05`）、
+已上膛锁止（`latch_state===1`）、pitch 已回零、无故障/无急停/非比赛占用（`fault===0 && (flags&6)===0`）、
+流程空闲（`flags&32===0`）、滑块未托持（`flags&1===0`）；不满足时显示原因并灰置应用。页面显示左右力/
+双端观测均值（非合力）/目标/偏差/`pitch_pos`/`pitch_target`/状态徽章（未启用/连续调节中/终点确认中/
+已到位/触及软限位/测力失效），常驻提示「先上膛回顶(latch=1)、手动 Aim 组（左拨杆上）、摇杆回中，门控全绿
+后再点应用；切组/退膛/推摇杆会立即停且切回不会自启动，需重新应用」。保留 3 点占位映射表（16.2 m/164.8 N
+靶心、21.4 m/179.5 N、22.39 m/185.5 N 地面落点，可编辑/增删/重置/localStorage，区间线性插值、两端
+2.83/3.35 N/m 外推并钳 220 N）、外推提示、`est_pitch_mm=89.6-(target-164.8)/0.33 >95` 的 15 m 橙色
+超软限位提示，以及「记录当前点」CSV 行（时间、距离、pitch_pos、F_L、F_R、均值）。
 
 **操作与安全（烧录由用户做；烧录/断电前先退膛、解除储能、手离机构、前方无人，异常随时右拨杆下无力）**：
-1. 回零后手动 Aim 组；`48=0` 时应用不动作；写 `±(当前力±4 N)` 核对「加力向下、减力向上」、速度 ≤10 mm/s、
-   收敛 ±1.5 N、`fault=0`。
-2. 中途推右摇杆 Y、切组或点「停止闭环」→ pitch 立即停住；上膛（`Latched`）或切自动时 `PARAM_SET`
-   返回 `ForbiddenState`，pitch 不动。
-3. 滑条 15.0 m 显示超软限位提示；闭环停在约 +95 mm 报 `拉力触限`、不报故障；记录该力为当前最近可达距离。
-4. 逐发采数：目标类型（1.4 m 靶心/地面）、仰角、`pitch_pos`、`F_L`、`F_R`、均值、落点、横向偏差、累计发数，
-   落 `records/20261224_tension_loop/` 与 `measurements.csv`。
+1. 无镖全轴回零 → 滑块组拨轮下 2 s 空上膛 → `latch_state=1 (Latched)`、滑块回停靠位、双端力进入
+   160~190 N 区；新固件开机 `48=0`、武装清零，旧 48 不会自动跑。
+2. 在滑块组：UI「瞄准组（左拨杆上）」红、应用灰置；在线调参写 `48=170` 应返回 `FORBIDDEN_STATE`。
+   切到手动 Aim 组（右中左上、摇杆回中）：门控全绿且 pitch 保持静止（不自启动）。
+3. 直输「当前均值 + 6 N」点应用目标：pitch 连续平滑向下（无顿挫停顿）、近目标减速停稳、误差 ≤±1.5 N、
+   串口见 `拉力到位`、`fault=0`；再设「当前均值 −6 N」反向平滑向上到位。
+4. 中途切到滑块组 → pitch 立即停；切回 Aim 组 → 保持静止不自启动；中途推右手 Y → 摇杆接管、松手
+   保持不恢复；途中点停止（`48=0`）→ 立即停且参数返回 Ok。
+5. 滑条 15.0 m → 到 +95 mm 软限位平滑停住报 `拉力触限`、`fault=0`；退膛后门控变红（未上膛）。
+6. 全程 `fault=0`、无异常噪音/过热；记录 `pitch_cmd`/电流、日志与结果。逐发采数：目标类型（1.4 m 靶心/
+   地面）、仰角、`pitch_pos`、`F_L`、`F_R`、均值、落点、横向偏差、累计发数，落
+   `records/20261224_5q_tension/telemetry.jsonl` 与 `measurements.csv`。
 
 ## 状态打印
 

@@ -8292,6 +8292,7 @@ struct TensionAimRig {
         in.left_age_ms = 0;
         in.right_age_ms = 0;
         in.pitch_settled = true;
+        in.pitch_pos = 0.050;
         in.pitch_target = 0.050;
         in.pitch_min = -0.075;
         in.pitch_max = 0.095;
@@ -8301,32 +8302,27 @@ struct TensionAimRig {
         in.now_ms = now_ms;
         return aim.Update(in);
     }
-    void SetForcePair(double left, double right, bool fresh = true) {
-        if (fresh) {
-            ++left_samples;
-            ++right_samples;
-        }
+    TensionAimOutput Sample(double left, double right, std::uint32_t delta_ms = 10) {
+        ++left_samples;
+        ++right_samples;
         in.left_samples = left_samples;
         in.right_samples = right_samples;
         in.force_left_n = left;
         in.force_right_n = right;
-    }
-    void RunToCollect() {
-        for (int i = 0; i < 200 && aim.State() != TensionAimState::Collect; ++i) { Step(); }
-    }
-    TensionAimOutput FeedWindow(double left, double right) {
-        RunToCollect();
-        TensionAimOutput out{};
-        for (std::uint32_t f = 0; f < kTensionAimSampleFrames; ++f) {
-            SetForcePair(left, right);
-            out = Step();
-        }
-        return out;
+        in.left_age_ms = 0;
+        in.right_age_ms = 0;
+        return Step(delta_ms);
     }
 };
 
+TensionAimOutput RunConfirmToCollect(TensionAimRig &rig) {
+    rig.Step(10);
+    rig.Step(100);
+    return rig.Step(200);
+}
+
 void TestFiveQ() {
-    // 1. 参数 48..50 默认值、范围夹紧、SchemaHash 变化与写入门控。
+    // 1. 参数 48..50 默认值、范围、SchemaHash 与 5r 写参白名单/序号。
     {
         TunableParamStore store;
         Check(store.Count() == 41 && store.Count() <= 64,
@@ -8354,337 +8350,702 @@ void TestFiveQ() {
                   store.GetParam(49, val) && Near(val, 1.5) &&
                   store.GetParam(50, val) && Near(val, 0.0025, 1e-7),
               "5q tension params read back the defaults");
-        ParamWriteGate gate;
-        gate.mode = Mode::Manual;
+
+        ParamWriteGate flat;
+        flat.mode = Mode::Manual;
+        flat.group = ManualGroup::Slider;
+        flat.latch_state = LatchState::Latched;
         float actual = 0;
-        Check(store.SetParam(48, 180.0f, gate, actual) == ParamAckStatus::Ok && Near(actual, 180.0) &&
-                  store.SetParam(49, 2.0f, gate, actual) == ParamAckStatus::Ok && Near(actual, 2.0) &&
-                  store.SetParam(50, 0.003f, gate, actual) == ParamAckStatus::Ok && Near(actual, 0.003, 1e-6),
-              "5q tension params writable in idle manual");
-        Check(store.SetParam(48, 500.0f, gate, actual) == ParamAckStatus::Clamped &&
-                  Near(actual, 230.0) &&
-                  store.SetParam(48, -5.0f, gate, actual) == ParamAckStatus::Clamped &&
-                  Near(actual, 0.0),
-              "5q param 48 clamps out-of-range writes to 0..230");
-        Check(store.SetParam(49, 0.1f, gate, actual) == ParamAckStatus::Clamped &&
-                  Near(actual, 0.5) &&
-                  store.SetParam(49, 20.0f, gate, actual) == ParamAckStatus::Clamped &&
-                  Near(actual, 10.0),
-              "5q param 49 clamps out-of-range writes to 0.5..10");
-        Check(store.SetParam(50, 0.1f, gate, actual) == ParamAckStatus::Clamped &&
-                  Near(actual, 0.010, 1e-6) &&
-                  store.SetParam(50, -1.0f, gate, actual) == ParamAckStatus::Clamped &&
-                  Near(actual, 0.0),
-              "5q param 50 clamps out-of-range writes to 0..0.010");
-        Check(store.SetParam(48, 185.5f, gate, actual) == ParamAckStatus::Ok &&
-                  store.SetParam(49, 1.5f, gate, actual) == ParamAckStatus::Ok &&
-                  store.SetParam(50, 0.0025f, gate, actual) == ParamAckStatus::Ok &&
-                  store.CommitSwap(gate) && Near(store.Active().tension_target_n, 185.5) &&
+        Check(store.SetParam(49, 2.0f, flat, actual) == ParamAckStatus::Ok && Near(actual, 2.0) &&
+                  store.SetParam(50, 0.003f, flat, actual) == ParamAckStatus::Ok &&
+                  Near(actual, 0.003, 1e-6) &&
+                  store.CommitSwap(flat) && Near(store.Active().tension_aim_tolerance_n, 2.0) &&
+                  Near(store.Active().tension_pitch_gain, 0.003, 1e-6) &&
+                  store.ActiveTensionSeq() == 0,
+              "5r 49/50 writable and committable while latched without bumping tension sequence");
+
+        ParamWriteGate base;
+        base.mode = Mode::Manual;
+        base.group = ManualGroup::Slider;
+        base.latch_state = LatchState::Latched;
+        Check(store.SetParam(48, 175.0f, base, actual) == ParamAckStatus::ForbiddenState,
+              "5r nonzero 48 rejected in manual Slider group even when latched");
+        ParamWriteGate ai;
+        ai.mode = Mode::Manual;
+        ai.group = ManualGroup::Aim;
+        ai.latch_state = LatchState::Latched;
+        Check(store.SetParam(48, 175.0f, ai, actual) == ParamAckStatus::Ok && Near(actual, 175.0) &&
+                  store.CommitSwap(ai) && Near(store.Active().tension_target_n, 175.0) &&
+                  store.ActiveTensionSeq() == 1,
+              "5r nonzero 48 writable in latched manual Aim and bumps the sequence");
+        Check(store.SetParam(48, 160.0f, ai, actual) == ParamAckStatus::Ok &&
+                  store.CommitSwap(ai) && Near(store.Active().tension_target_n, 160.0) &&
+                  store.ActiveTensionSeq() == 2,
+              "5r second 48 write increments the sequence again");
+
+        const auto expect_48_forbidden = [&](const char *label, auto mutate) {
+            ParamWriteGate g = ai;
+            mutate(g);
+            Check(store.SetParam(48, 175.0f, g, actual) == ParamAckStatus::ForbiddenState, label);
+        };
+        expect_48_forbidden("5r nonzero 48 rejected when Released",
+                            [](ParamWriteGate &g) { g.latch_state = LatchState::Released; });
+        expect_48_forbidden("5r nonzero 48 rejected when Unknown",
+                            [](ParamWriteGate &g) { g.latch_state = LatchState::Unknown; });
+        expect_48_forbidden("5r nonzero 48 rejected in manual Loading group",
+                            [](ParamWriteGate &g) { g.group = ManualGroup::Loading; });
+        expect_48_forbidden("5r nonzero 48 rejected in manual Slider group",
+                            [](ParamWriteGate &g) { g.group = ManualGroup::Slider; });
+        expect_48_forbidden("5r nonzero 48 rejected in Powerless",
+                            [](ParamWriteGate &g) { g.mode = Mode::Powerless; });
+        expect_48_forbidden("5r nonzero 48 rejected in Automatic",
+                            [](ParamWriteGate &g) { g.mode = Mode::Automatic; });
+        expect_48_forbidden("5r nonzero 48 rejected on fault",
+                            [](ParamWriteGate &g) { g.fault = SafetyFault::Timeout; });
+        expect_48_forbidden("5r nonzero 48 rejected while busy", [](ParamWriteGate &g) { g.busy = true; });
+        expect_48_forbidden("5r nonzero 48 rejected with estop", [](ParamWriteGate &g) { g.estop = true; });
+        expect_48_forbidden("5r nonzero 48 rejected with match_override",
+                            [](ParamWriteGate &g) { g.match_override = true; });
+        expect_48_forbidden("5r nonzero 48 rejected when slider_must_hold",
+                            [](ParamWriteGate &g) { g.slider_must_hold = true; });
+        Check(store.ActiveTensionSeq() == 2 && !store.PendingSwap(),
+              "5r rejected 48 writes do not change active sequence or pending swap");
+        Check(store.SetParam(21, 0.1f, ai, actual) == ParamAckStatus::ForbiddenState &&
+                  store.SetParam(10, 0.1f, ai, actual) == ParamAckStatus::ForbiddenState,
+              "5r ordinary params still rejected while latched");
+
+        ParamWriteGate stop = ai;
+        stop.mode = Mode::Powerless;
+        stop.group = ManualGroup::Slider;
+        stop.latch_state = LatchState::Latched;
+        Check(store.SetParam(48, 0.0f, stop, actual) == ParamAckStatus::Ok && Near(actual, 0.0) &&
+                  store.CommitSwap(stop) && Near(store.Active().tension_target_n, 0.0) &&
+                  store.ActiveTensionSeq() == 3,
+              "5r 48=0 stop is allowed from Powerless Slider and commits via tension-only gate");
+        ParamWriteGate stop_slider = ai;
+        stop_slider.group = ManualGroup::Slider;
+        Check(store.SetParam(48, 0.0f, stop_slider, actual) == ParamAckStatus::Ok &&
+                  store.CommitSwap(stop_slider) && store.ActiveTensionSeq() == 4,
+              "5r 48=0 stop is allowed from latched manual Slider group");
+        Check(store.SetParam(49, 2.5f, ai, actual) == ParamAckStatus::Ok &&
+                  store.CommitSwap(ai) && Near(store.Active().tension_aim_tolerance_n, 2.5) &&
+                  store.ActiveTensionSeq() == 4,
+              "5r 49/50 tuning while latched keeps the sequence unchanged");
+        Check(store.ResetAll(ai) == ParamAckStatus::ForbiddenState,
+              "5r ResetAll remains rejected while latched");
+        Check(store.SetParam(48, 180.0f, ai, actual) == ParamAckStatus::Ok &&
+                  store.CommitSwap(ai) && store.ActiveTensionSeq() == 5 &&
+                  store.ResetAll(ai) == ParamAckStatus::ForbiddenState,
+              "5r ResetAll stays rejected after re-arming target while latched");
+        ParamWriteGate idle;
+        idle.mode = Mode::Manual;
+        idle.group = ManualGroup::Slider;
+        idle.latch_state = LatchState::Released;
+        Check(store.SetParam(21, 0.1f, idle, actual) == ParamAckStatus::Ok &&
+                  store.CommitSwap(idle),
+              "5r ordinary params remain writable in unlatched manual");
+        Check(store.ResetAll(idle) == ParamAckStatus::Ok && store.CommitSwap(idle) &&
+                  Near(store.Active().tension_target_n, 0.0) &&
                   Near(store.Active().tension_aim_tolerance_n, 1.5) &&
                   Near(store.Active().tension_pitch_gain, 0.0025, 1e-7),
-              "5q tension params commit to active params");
-        const auto forbidden = [&](const char *label, auto mutate) {
-            ParamWriteGate g = gate;
+              "5r ResetAll restores defaults in unlatched manual");
+    }
+    {
+        TunableParamStore store;
+        ParamWriteGate latched;
+        latched.mode = Mode::Manual;
+        latched.group = ManualGroup::Aim;
+        latched.latch_state = LatchState::Latched;
+        ParamWriteGate plain;
+        plain.mode = Mode::Manual;
+        plain.group = ManualGroup::Aim;
+        plain.latch_state = LatchState::Released;
+        float actual = 0;
+        Check(store.SetParam(48, 500.0f, latched, actual) == ParamAckStatus::Clamped &&
+                  Near(actual, 230.0) && store.CommitSwap(latched) &&
+                  Near(store.Active().tension_target_n, 230.0) && store.ActiveTensionSeq() == 1,
+              "5r param 48 clamps high writes in latched manual Aim");
+        Check(store.SetParam(48, -5.0f, latched, actual) == ParamAckStatus::Clamped &&
+                  Near(actual, 0.0) && store.CommitSwap(latched) &&
+                  Near(store.Active().tension_target_n, 0.0) && store.ActiveTensionSeq() == 2,
+              "5r param 48 clamps negative writes to stop");
+        Check(store.SetParam(49, 0.1f, plain, actual) == ParamAckStatus::Clamped && Near(actual, 0.5) &&
+                  store.SetParam(49, 20.0f, plain, actual) == ParamAckStatus::Clamped && Near(actual, 10.0) &&
+                  store.SetParam(50, 0.1f, plain, actual) == ParamAckStatus::Clamped && Near(actual, 0.010, 1e-6) &&
+                  store.SetParam(50, -1.0f, plain, actual) == ParamAckStatus::Clamped && Near(actual, 0.0) &&
+                  store.CommitSwap(plain),
+              "5r params 49/50 clamp out-of-range writes in unlatched manual");
+        Check(store.SetParam(47, 1.0f, plain, actual) == ParamAckStatus::UnknownParam,
+              "5r reserved param 47 is rejected as unknown");
+    }
+}
+
+AxisConfig TensionPitchAxisConfig() {
+    AxisConfig config{kM3508Ratio * kEncoderRange / kPitchLead, kPitchBottom, kPitchTopLimit,
+                      kPitchTop, kPitchHomeSpeed, kHomeRetreat, 0.001, 1, kPitchCurrentCap,
+                      16384, kPitchPos, kPitchSpeed};
+    config.home_current_fraction = kPitchHomeCurrentFraction;
+    config.home_stall_time = kPitchHomeStallTime;
+    config.home_seek_limit = kPitchHomeSeekLimit;
+    config.hold_on_release = true;
+    return config;
+}
+
+struct TensionAimPlant {
+    TensionAim aim;
+    TensionAimInput in{};
+    std::uint32_t now_ms = 0;
+    std::uint32_t left_samples = 1, right_samples = 1;
+    std::uint32_t last_sample_ms = 0;
+    double pitch_pos = 0.050;
+    double pitch_target_ramp = 0.050;
+    double ramp_end = 0.050;
+    double ramp_rate = 0;
+    bool ramp_active = false;
+    bool holding = true;
+    double force_at_ref_n = 164.8;
+    double drift_n = 0;
+    static constexpr double kSpringNPerM = 330.0;
+    TensionAimPlant() {
+        in.allow = true;
+        in.target_n = 179.5;
+        in.tolerance_n = 1.5;
+        in.gain_m_per_n = 0.0025;
+        in.left_valid = true;
+        in.right_valid = true;
+        in.left_samples = left_samples;
+        in.right_samples = right_samples;
+        in.left_age_ms = 0;
+        in.right_age_ms = 0;
+        in.pitch_min = kPitchBottom;
+        in.pitch_max = kPitchTopLimit;
+        in.pitch_settled = true;
+        UpdateForceSample();
+        in.pitch_pos = pitch_pos;
+        in.pitch_target = pitch_target_ramp;
+    }
+    void SetInitial(double pitch, double force_at_ref, double target_n) {
+        pitch_pos = pitch;
+        pitch_target_ramp = pitch;
+        ramp_end = pitch;
+        ramp_rate = 0;
+        ramp_active = false;
+        holding = true;
+        force_at_ref_n = force_at_ref;
+        drift_n = 0;
+        in.target_n = target_n;
+        UpdateForceSample();
+        in.pitch_pos = pitch;
+        in.pitch_target = pitch;
+        in.pitch_settled = true;
+    }
+    double PhysicalForce() const {
+        return force_at_ref_n + (0.050 - pitch_pos) * kSpringNPerM + drift_n;
+    }
+    void UpdateForceSample() {
+        const double f = PhysicalForce();
+        const long raw_l = std::lround(f / kTensionNPerRaw - kTensionLeftZeroRaw);
+        const long raw_r = std::lround(f / kTensionNPerRaw - kTensionRightZeroRaw);
+        in.force_left_n = (raw_l + kTensionLeftZeroRaw) * kTensionNPerRaw;
+        in.force_right_n = (raw_r + kTensionRightZeroRaw) * kTensionNPerRaw;
+    }
+    void ApplyTrackRamp(double target, double rate) {
+        if (ramp_active && ramp_rate > 0.0) {
+            ramp_end = Clamp(target, kPitchBottom, kPitchTopLimit);
+            ramp_rate = rate;
+        } else {
+            pitch_target_ramp = pitch_pos;
+            ramp_end = Clamp(target, kPitchBottom, kPitchTopLimit);
+            ramp_rate = rate;
+            ramp_active = true;
+        }
+        holding = false;
+    }
+    void ApplyHold() {
+        pitch_target_ramp = pitch_pos;
+        ramp_end = pitch_pos;
+        ramp_rate = 0;
+        ramp_active = false;
+        holding = true;
+    }
+    TensionAimOutput Step() {
+        now_ms += 10;
+        if (ramp_active) {
+            pitch_target_ramp += Clamp(ramp_end - pitch_target_ramp, -ramp_rate * 0.01, ramp_rate * 0.01);
+            pitch_pos = pitch_target_ramp;
+        }
+        if (now_ms - last_sample_ms >= 150) {
+            last_sample_ms = now_ms;
+            ++left_samples;
+            ++right_samples;
+            UpdateForceSample();
+        }
+        in.now_ms = now_ms;
+        in.left_samples = left_samples;
+        in.right_samples = right_samples;
+        in.left_age_ms = now_ms - last_sample_ms;
+        in.right_age_ms = now_ms - last_sample_ms;
+        in.pitch_pos = pitch_pos;
+        in.pitch_target = pitch_target_ramp;
+        const double velocity = ramp_active && std::fabs(ramp_end - pitch_target_ramp) > 1e-12 ?
+            ramp_rate : 0.0;
+        in.pitch_settled = std::fabs(pitch_pos - ramp_end) < kPitchTolerance &&
+            velocity < kPitchVelocityTolerance;
+        const TensionAimOutput out = aim.Update(in);
+        if (out.track_target) { ApplyTrackRamp(out.target_m, out.speed_mps); }
+        if (out.stop_hold) { ApplyHold(); }
+        return out;
+    }
+};
+
+void TestFiveR() {
+    // 1. TrackRamp 连续斜坡与 RampTo 语义。
+    {
+        MotorAxis axis(TensionPitchAxisConfig());
+        axis.Feedback(0, 0);
+        Check(axis.HomeAt(0.050), "5r pitch axis homed at 0.050 m for TrackRamp test");
+        axis.Feedback(axis.PositionToCounts(0.050), 0);
+        Check(axis.RampTo(0.0, 0.010) && Near(axis.Target(), 0.050),
+              "5r RampTo still starts from the current position");
+        axis.Update(0.1, true, true);
+        const double first_target = axis.Target();
+        Check(Near(first_target, 0.049), "5r RampTo advances at the requested rate");
+        Check(axis.TrackRamp(0.030, 0.020), "5r TrackRamp accepts an active ramp update");
+        Check(Near(axis.Target(), first_target),
+              "5r TrackRamp does not reset the current ramp target");
+        Check(axis.Jog(0), "5r Jog(0) is accepted during a track ramp");
+        Check(Near(axis.Target(), first_target), "5r Jog(0) does not disturb the ramp target");
+        axis.Update(0.1, true, true);
+        Check(Near(axis.Target(), first_target - 0.002),
+              "5r TrackRamp keeps moving smoothly with the updated rate");
+        const double before_retarget = axis.Target();
+        Check(axis.TrackRamp(0.010, 0.005), "5r TrackRamp accepts another endpoint update");
+        Check(Near(axis.Target(), before_retarget),
+              "5r repeated TrackRamp keeps the target continuous");
+        axis.Update(0.1, true, true);
+        Check(Near(axis.Target(), before_retarget - 0.0005),
+              "5r repeated TrackRamp uses the new rate without backtracking");
+        Check(axis.RampTo(0.040, 0.010) && Near(axis.Target(), 0.050),
+              "5r RampTo still restarts from the current position");
+        axis.Update(0.1, true, true);
+        Check(Near(axis.Target(), 0.049), "5r RampTo advances toward its new endpoint");
+        Check(!axis.TrackRamp(kNan, 0.01) && !axis.TrackRamp(0.02, 0.0) &&
+                  !axis.TrackRamp(0.02, -1.0),
+              "5r TrackRamp rejects invalid target or rate");
+        Check(axis.TrackRamp(10.0, 0.5), "5r TrackRamp clamps an above-limit endpoint");
+        for (int i = 0; i < 2000; ++i) {
+            axis.Feedback(axis.PositionToCounts(axis.Target()), 0);
+            axis.Update(0.1, true, true);
+        }
+        Check(Near(axis.Target(), axis.Maximum()),
+              "5r TrackRamp stops at the upper soft limit");
+        Check(axis.TrackRamp(-10.0, 0.5), "5r TrackRamp clamps a below-limit endpoint");
+        for (int i = 0; i < 2000; ++i) {
+            axis.Feedback(axis.PositionToCounts(axis.Target()), 0);
+            axis.Update(0.1, true, true);
+        }
+        Check(Near(axis.Target(), axis.Minimum()),
+              "5r TrackRamp stops at the lower soft limit");
+        MotorAxis unhomed(TensionPitchAxisConfig());
+        Check(!unhomed.TrackRamp(0.02, 0.01), "5r TrackRamp rejects an unhomed axis");
+    }
+
+    // 2. 上膛门控与单次武装纯逻辑。
+    {
+        TensionGateInput gate;
+        gate.pitch_installed = true;
+        gate.pitch_homed = true;
+        gate.pitch_homing = false;
+        gate.mode = Mode::Manual;
+        gate.group = ManualGroup::Aim;
+        gate.pitch_rate = 0.0;
+        gate.latch_state = LatchState::Latched;
+        gate.sequence_busy = false;
+        gate.slider_must_hold = false;
+        gate.fault = SafetyFault::None;
+        gate.estop = false;
+        gate.match_override = false;
+        gate.leave_manual = false;
+        gate.remote_online = true;
+        gate.target_n = 175.0;
+        gate.gain_m_per_n = 0.0025;
+        Check(TensionGateOk(gate), "5r gate passes in latched manual Aim with stick centered");
+        const auto reject_gate = [&](const char *label, auto mutate) {
+            TensionGateInput g = gate;
             mutate(g);
-            Check(store.SetParam(48, 10.0f, g, actual) == ParamAckStatus::ForbiddenState, label);
+            Check(!TensionGateOk(g), label);
         };
-        forbidden("5q tension param write rejected when latched",
-                  [](ParamWriteGate &g) { g.latch_state = LatchState::Latched; });
-        forbidden("5q tension param write rejected in automatic mode",
-                  [](ParamWriteGate &g) { g.mode = Mode::Automatic; });
-        forbidden("5q tension param write rejected while busy", [](ParamWriteGate &g) { g.busy = true; });
-        forbidden("5q tension param write rejected on fault",
-                  [](ParamWriteGate &g) { g.fault = SafetyFault::Timeout; });
-        forbidden("5q tension param write rejected when slider_must_hold",
-                  [](ParamWriteGate &g) { g.slider_must_hold = true; });
-        Check(store.SetParam(47, 1.0f, gate, actual) == ParamAckStatus::UnknownParam,
-              "5q reserved param 47 is rejected as unknown");
+        reject_gate("5r gate rejects pitch not installed",
+                    [](TensionGateInput &g) { g.pitch_installed = false; });
+        reject_gate("5r gate rejects pitch not homed",
+                    [](TensionGateInput &g) { g.pitch_homed = false; });
+        reject_gate("5r gate rejects pitch homing", [](TensionGateInput &g) { g.pitch_homing = true; });
+        reject_gate("5r gate rejects Automatic mode", [](TensionGateInput &g) { g.mode = Mode::Automatic; });
+        reject_gate("5r gate rejects Powerless mode", [](TensionGateInput &g) { g.mode = Mode::Powerless; });
+        reject_gate("5r gate rejects Slider group", [](TensionGateInput &g) { g.group = ManualGroup::Slider; });
+        reject_gate("5r gate rejects Loading group", [](TensionGateInput &g) { g.group = ManualGroup::Loading; });
+        reject_gate("5r gate rejects pitch stick input", [](TensionGateInput &g) { g.pitch_rate = 0.01; });
+        reject_gate("5r gate rejects Released latch",
+                    [](TensionGateInput &g) { g.latch_state = LatchState::Released; });
+        reject_gate("5r gate rejects Unknown latch",
+                    [](TensionGateInput &g) { g.latch_state = LatchState::Unknown; });
+        reject_gate("5r gate rejects busy sequence",
+                    [](TensionGateInput &g) { g.sequence_busy = true; });
+        reject_gate("5r gate rejects slider hold",
+                    [](TensionGateInput &g) { g.slider_must_hold = true; });
+        reject_gate("5r gate rejects fault", [](TensionGateInput &g) { g.fault = SafetyFault::Timeout; });
+        reject_gate("5r gate rejects estop", [](TensionGateInput &g) { g.estop = true; });
+        reject_gate("5r gate rejects match override",
+                    [](TensionGateInput &g) { g.match_override = true; });
+        reject_gate("5r gate rejects leave_manual",
+                    [](TensionGateInput &g) { g.leave_manual = true; });
+        reject_gate("5r gate rejects remote offline",
+                    [](TensionGateInput &g) { g.remote_online = false; });
+        reject_gate("5r gate rejects zero target", [](TensionGateInput &g) { g.target_n = 0.0; });
+        reject_gate("5r gate rejects zero gain", [](TensionGateInput &g) { g.gain_m_per_n = 0.0; });
+
+        bool armed = false;
+        std::uint32_t seq = 0;
+        Check(!TensionArmAllow(armed, true),
+              "5r unarmed tension loop stays disabled even with gate ok");
+        TensionArmOnSeqChange(armed, seq, 1, 175.0);
+        Check(armed && seq == 1 && TensionArmAllow(armed, true),
+              "5r writing 48 arms the loop when gate ok");
+        TensionArmOnSeqChange(armed, seq, 1, 175.0);
+        Check(armed && seq == 1 && TensionArmAllow(armed, true),
+              "5r parameter commits without a new 48 sequence keep armed");
+        Check(!TensionArmAllow(armed, false) && !armed, "5r gate fall clears arming");
+        TensionArmOnSeqChange(armed, seq, 1, 175.0);
+        Check(!armed && !TensionArmAllow(armed, true),
+              "5r re-satisfied gate does not auto-start without a new 48 write");
+        TensionArmOnSeqChange(armed, seq, 2, 175.0);
+        Check(armed && seq == 2 && TensionArmAllow(armed, true),
+              "5r a new 48 sequence re-arms after gate drop");
+        TensionArmOnSeqChange(armed, seq, 3, 0.0);
+        Check(!armed && seq == 3 && !TensionArmAllow(armed, true),
+              "5r stopping with 48=0 clears arming");
+        TensionArmOnSeqChange(armed, seq, 4, 175.0);
+        Check(armed && seq == 4, "5r a new target arms again");
     }
 
-    // 2. 力方向：目标 > 实测 → pitch 向下；目标 < 实测 → pitch 向上；单步 ≤15 mm。
-    {
-        TensionAimRig down;
-        TensionAimOutput out = down.FeedWindow(160.0, 160.0);
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  out.target_m < down.in.pitch_target && Near(out.target_m, 0.0375),
-              "5q target above measured moves pitch down by gain*err");
-        TensionAimRig up;
-        up.in.target_n = 155.0;
-        out = up.FeedWindow(160.0, 160.0);
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  out.target_m > up.in.pitch_target && Near(out.target_m, 0.0625),
-              "5q target below measured moves pitch up by gain*err");
-        TensionAimRig capped;
-        capped.in.target_n = 170.0;
-        out = capped.FeedWindow(150.0, 150.0);
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  Near(out.target_m, capped.in.pitch_target - kTensionAimMaxStepM) &&
-                  Near(kTensionAimMaxStepM, 0.015),
-              "5q large force error is clamped to the 15 mm single-step limit");
-    }
-
-    // 3. 停稳 100 ms、延时 300 ms、4 帧平均、收敛判据。
-    {
-        TensionAimRig rig;
-        TensionAimOutput out = rig.Step(10);
-        Check(out.state == TensionAimState::WaitSettle && !out.set_target,
-              "5q first settled sample starts WaitSettle without action");
-        out = rig.Step(90);
-        Check(out.state == TensionAimState::WaitSettle, "5q 90 ms settled stays in WaitSettle");
-        out = rig.Step(9);
-        Check(out.state == TensionAimState::WaitSettle, "5q 99 ms settled stays in WaitSettle");
-        out = rig.Step(1);
-        Check(out.state == TensionAimState::WaitDelay && !out.set_target,
-              "5q 100 ms settled enters WaitDelay");
-        out = rig.Step(299);
-        Check(out.state == TensionAimState::WaitDelay, "5q 299 ms delay stays in WaitDelay");
-        out = rig.Step(1);
-        Check(out.state == TensionAimState::Collect, "5q 300 ms delay enters Collect");
-        out = rig.Step(10);
-        Check(out.state == TensionAimState::Collect && !out.set_target,
-              "5q repeated samples are not counted in Collect");
-        rig.SetForcePair(158.0, 160.0);
-        out = rig.Step(10);
-        Check(out.state == TensionAimState::Collect && !out.set_target,
-              "5q first new sample pair still waits for four");
-        rig.SetForcePair(160.0, 162.0);
-        out = rig.Step(10);
-        Check(out.state == TensionAimState::Collect && !out.set_target,
-              "5q second new sample pair still waits");
-        rig.SetForcePair(162.0, 164.0);
-        out = rig.Step(10);
-        Check(out.state == TensionAimState::Collect && !out.set_target,
-              "5q third new sample pair still waits");
-        rig.SetForcePair(164.0, 166.0);
-        out = rig.Step(10);
-        // 左均值 161 N、右均值 163 N → 双端观测均值 162 N，偏差 3 N，步进 -7.5 mm。
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  Near(out.target_m, 0.050 - 0.0075),
-              "5q fourth new sample pair averages four frames and writes one target");
-    }
-    {
-        TensionAimRig rig;
-        TensionAimOutput out = rig.FeedWindow(164.0, 164.0);
-        Check(!out.set_target && out.state == TensionAimState::Hold &&
-                  out.event == TensionAimEvent::Reached && rig.aim.State() == TensionAimState::Hold,
-              "5q error within 1.5 N reaches Reached and holds without action");
-        TensionAimRig edge;
-        edge.in.target_n = 165.0;
-        edge.in.force_left_n = 163.5;
-        edge.in.force_right_n = 163.5;
-        TensionAimOutput boundary = edge.FeedWindow(163.5, 163.5);
-        Check(!boundary.set_target && boundary.state == TensionAimState::Hold &&
-                  boundary.event == TensionAimEvent::Reached,
-              "5q error exactly at 1.5 N tolerance counts as Reached");
-    }
-    {
-        TensionAimRig loss;
-        loss.Step(10);
-        TensionAimOutput out = loss.Step(100);
-        Check(out.state == TensionAimState::WaitDelay, "5q delay-loss rig reaches WaitDelay");
-        loss.in.pitch_settled = false;
-        out = loss.Step(10);
-        Check(out.state == TensionAimState::WaitSettle && !out.set_target,
-              "5q losing settle during delay returns to WaitSettle");
-        loss.in.pitch_settled = true;
-        out = loss.Step(10);
-        Check(out.state == TensionAimState::WaitSettle,
-              "5q re-settling starts a fresh 100 ms window");
-        out = loss.Step(99);
-        Check(out.state == TensionAimState::WaitSettle, "5q re-settling 99 ms stays WaitSettle");
-        out = loss.Step(1);
-        Check(out.state == TensionAimState::WaitDelay && !out.set_target,
-              "5q re-settling 100 ms re-enters WaitDelay");
-    }
-
-    // 4. Hold 后力漂 2 N 不再动，Reset 后才重新闭环。
-    {
-        TensionAimRig rig;
-        TensionAimOutput out = rig.FeedWindow(164.0, 164.0);
-        Check(out.event == TensionAimEvent::Reached && out.state == TensionAimState::Hold &&
-                  !out.set_target,
-              "5q drift rig reaches Hold/Reached first");
-        bool hold_ok = true;
-        for (int f = 0; f < 20; ++f) {
-            rig.SetForcePair(162.0, 162.0);
-            for (int i = 0; i < 20; ++i) {
-                const TensionAimOutput o = rig.Step(10);
-                hold_ok = hold_ok && o.state == TensionAimState::Hold && !o.set_target &&
-                    o.event == TensionAimEvent::None;
-            }
-        }
-        Check(hold_ok, "5q 2 N drift in Hold never issues a new target");
-        rig.aim.Reset();
-        out = rig.FeedWindow(162.0, 162.0);
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  out.target_m < rig.in.pitch_target,
-              "5q Reset allows a fresh closed-loop correction after Hold");
-    }
-
-    // 5. 软限位饱和：+95 mm / -75 mm 夹死后 LimitHit、无输出、不报故障。
-    {
-        TensionAimRig high;
-        high.in.pitch_target = 0.090;
-        TensionAimOutput out = high.FeedWindow(180.0, 180.0);
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  Near(out.target_m, kPitchTopLimit),
-              "5q upper step clamps to the +95 mm soft limit");
-        high.in.pitch_target = out.target_m;
-        out = high.FeedWindow(180.0, 180.0);
-        Check(!out.set_target && out.state == TensionAimState::Hold &&
-                  out.event == TensionAimEvent::LimitHit,
-              "5q saturated at +95 mm reports LimitHit without rewriting the target");
-        TensionAimRig low;
-        low.in.target_n = 170.0;
-        low.in.pitch_target = -0.070;
-        out = low.FeedWindow(160.0, 160.0);
-        Check(out.set_target && out.state == TensionAimState::WaitSettle &&
-                  Near(out.target_m, kPitchBottom),
-              "5q lower step clamps to the -75 mm soft limit");
-        low.in.pitch_target = out.target_m;
-        out = low.FeedWindow(160.0, 160.0);
-        Check(!out.set_target && out.state == TensionAimState::Hold &&
-                  out.event == TensionAimEvent::LimitHit,
-              "5q saturated at -75 mm reports LimitHit without rewriting the target");
-        bool hold_stays = true;
-        for (int i = 0; i < 20; ++i) {
-            const TensionAimOutput o = high.Step(10);
-            hold_stays = hold_stays && o.state == TensionAimState::Hold && !o.set_target;
-        }
-        Check(hold_stays, "5q LimitHit Hold stays stopped without action");
-    }
-
-    // 6. 测力无效、过旧、零样本、采集超时与收集超时 → SensorStale、无输出。
-    {
-        const auto check_stale = [](const char *label, auto mutate) {
-            TensionAimRig rig;
-            rig.RunToCollect();
-            mutate(rig.in);
-            const TensionAimOutput out = rig.Step(10);
-            Check(!out.set_target && out.state == TensionAimState::Hold &&
-                      out.event == TensionAimEvent::SensorStale &&
-                      rig.aim.State() == TensionAimState::Hold,
-                  label);
-        };
-        check_stale("5q invalid left force reports SensorStale without action",
-                    [](TensionAimInput &in) { in.left_valid = false; });
-        check_stale("5q invalid right force reports SensorStale without action",
-                    [](TensionAimInput &in) { in.right_valid = false; });
-        check_stale("5q zero left samples reports SensorStale without action",
-                    [](TensionAimInput &in) { in.left_samples = 0; });
-        check_stale("5q zero right samples reports SensorStale without action",
-                    [](TensionAimInput &in) { in.right_samples = 0; });
-        check_stale("5q stale left age over 500 ms reports SensorStale without action",
-                    [](TensionAimInput &in) { in.left_age_ms = kTensionAimFreshMs + 1; });
-        check_stale("5q stale right age over 500 ms reports SensorStale without action",
-                    [](TensionAimInput &in) { in.right_age_ms = kTensionAimFreshMs + 1; });
-        TensionAimRig boundary;
-        boundary.RunToCollect();
-        boundary.in.left_age_ms = kTensionAimFreshMs;
-        boundary.in.right_age_ms = kTensionAimFreshMs;
-        TensionAimOutput out = boundary.Step(10);
-        Check(out.state == TensionAimState::Collect && out.event == TensionAimEvent::None &&
-                  !out.set_target,
-              "5q 500 ms sample age is still accepted in Collect");
-        boundary.in.left_age_ms = kTensionAimFreshMs + 1;
-        out = boundary.Step(10);
-        Check(out.event == TensionAimEvent::SensorStale && out.state == TensionAimState::Hold,
-              "5q 501 ms sample age reports SensorStale");
-        TensionAimRig timeout;
-        timeout.RunToCollect();
-        out = timeout.Step(kTensionAimCollectTimeoutMs);
-        Check(out.state == TensionAimState::Collect && out.event == TensionAimEvent::None &&
-                  !out.set_target,
-              "5q collect window stays active at exactly 1200 ms");
-        out = timeout.Step(1);
-        Check(!out.set_target && out.state == TensionAimState::Hold &&
-                  out.event == TensionAimEvent::SensorStale,
-              "5q collect timeout over 1200 ms reports SensorStale without action");
-    }
-
-    // 7. Disabled 条件与 14 步 / 25 s / 4 s 未停稳超限。
+    // 3. TensionAim 连续调节基础：失能/方向/限速/EMA。
     {
         TensionAimRig off;
         off.in.allow = false;
-        off.in.target_n = 200.0;
-        off.in.force_left_n = 100.0;
-        off.in.force_right_n = 100.0;
-        bool disabled_ok = true;
-        for (int i = 0; i < 50; ++i) {
-            const TensionAimOutput o = off.Step(10);
-            disabled_ok = disabled_ok && o.state == TensionAimState::Disabled && !o.set_target;
-        }
-        Check(disabled_ok, "5q allow=false stays Disabled and never acts");
+        TensionAimOutput out = off.Step(10);
+        Check(out.state == TensionAimState::Disabled && !out.track_target && !out.stop_hold,
+              "5r allow=false stays Disabled with no output");
+        off.in.allow = true;
+        out = off.Step(10);
+        Check(out.state == TensionAimState::Track && !out.track_target && !out.stop_hold,
+              "5r allow=true enters Track without immediate action");
         TensionAimRig zero_target;
         zero_target.in.target_n = 0.0;
-        TensionAimOutput out = zero_target.Step(10);
-        Check(out.state == TensionAimState::Disabled && !out.set_target,
-              "5q target 0 disables the closed loop without action");
+        out = zero_target.Step(10);
+        Check(out.state == TensionAimState::Disabled && !out.track_target,
+              "5r target 0 disables the loop");
         TensionAimRig zero_gain;
         zero_gain.in.gain_m_per_n = 0.0;
         out = zero_gain.Step(10);
-        Check(out.state == TensionAimState::Disabled && !out.set_target,
-              "5q gain 0 disables the closed loop without action");
+        Check(out.state == TensionAimState::Disabled && !out.track_target,
+              "5r gain 0 disables the loop");
     }
     {
-        TensionAimRig many;
-        many.in.target_n = 200.0;
-        many.in.pitch_min = -1.0;
-        many.in.pitch_max = 1.0;
-        bool moves_ok = true;
-        TensionAimOutput out{};
-        for (std::uint32_t i = 0; i < kTensionAimMaxMoves; ++i) {
-            out = many.FeedWindow(100.0, 100.0);
-            moves_ok = moves_ok && out.set_target && out.state == TensionAimState::WaitSettle;
-            many.in.pitch_target = out.target_m;
+        TensionAimRig down;
+        down.Step(10);
+        TensionAimOutput out = down.Sample(160.0, 160.0);
+        Check(out.track_target && !out.stop_hold && out.state == TensionAimState::Track &&
+                  Near(out.target_m, 0.0375) && Near(out.speed_mps, 0.00625) &&
+                  out.target_m < down.in.pitch_pos,
+              "5r target above measured drives pitch down proportionally");
+        TensionAimRig up;
+        up.in.target_n = 155.0;
+        up.Step(10);
+        out = up.Sample(160.0, 160.0);
+        Check(out.track_target && out.state == TensionAimState::Track &&
+                  Near(out.target_m, 0.0625) && out.target_m > up.in.pitch_pos,
+              "5r target below measured drives pitch up proportionally");
+        TensionAimRig lead;
+        lead.in.target_n = 100.0;
+        lead.Step(10);
+        out = lead.Sample(200.0, 200.0);
+        Check(out.track_target && Near(out.target_m, 0.075) &&
+                  Near(out.speed_mps, kTensionPitchSpeed),
+              "5r large error limits target lead to 25 mm and speed to 10 mm/s");
+        TensionAimRig slow;
+        slow.in.tolerance_n = 0.5;
+        slow.in.target_n = 161.0;
+        slow.Step(10);
+        out = slow.Sample(160.0, 160.0);
+        Check(out.track_target && Near(out.speed_mps, kTensionTrackMinSpeed),
+              "5r small error clamps speed to the 1.5 mm/s minimum");
+        TensionAimRig ema;
+        ema.Step(10);
+        ema.Sample(160.0, 160.0);
+        out = ema.Sample(170.0, 170.0);
+        Check(out.stop_hold && out.state == TensionAimState::Confirm && !out.track_target,
+              "5r EMA smooths the second sample into tolerance and enters Confirm");
+    }
+
+    // 4. 终点确认、Hold 不追蠕变。
+    {
+        TensionAimRig rig;
+        rig.Step(10);
+        TensionAimOutput out = rig.Sample(164.0, 164.0);
+        Check(out.stop_hold && out.state == TensionAimState::Confirm && !out.track_target,
+              "5r error inside tolerance stops and enters Confirm");
+        out = rig.Step(99);
+        Check(out.state == TensionAimState::Confirm && !out.stop_hold && !out.track_target,
+              "5r Confirm stable timer starts on the first settled tick");
+        out = rig.Step(100);
+        Check(out.state == TensionAimState::Confirm && !out.stop_hold && !out.track_target,
+              "5r Confirm 100 ms settled enters the delay phase");
+        out = rig.Step(199);
+        Check(out.state == TensionAimState::Confirm && !out.stop_hold && !out.track_target,
+              "5r Confirm stays in delay before 200 ms");
+        out = rig.Step(1);
+        Check(out.state == TensionAimState::Confirm && !out.stop_hold && !out.track_target,
+              "5r Confirm 200 ms delay starts collecting fresh samples");
+        out = rig.Sample(163.0, 163.0);
+        out = rig.Sample(165.0, 165.0);
+        out = rig.Sample(164.0, 164.0);
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                  out.event == TensionAimEvent::Reached && !out.track_target,
+              "5r Confirm three-frame average within tolerance reports Reached in Hold");
+        bool hold_ok = true;
+        for (int i = 0; i < 40; ++i) {
+            out = rig.Sample(161.0, 161.0, 100);
+            hold_ok = hold_ok && out.state == TensionAimState::Hold && !out.track_target &&
+                !out.stop_hold && out.event == TensionAimEvent::None;
         }
-        Check(moves_ok, "5q fourteen moves are issued within the move limit");
-        out = many.FeedWindow(100.0, 100.0);
-        Check(!out.set_target && out.state == TensionAimState::Hold &&
+        Check(hold_ok, "5r Hold ignores a -3 N drift and never chases it");
+        rig.aim.Reset();
+        out = rig.Step(10);
+        out = rig.Sample(161.0, 161.0);
+        Check(out.track_target && out.state == TensionAimState::Track &&
+                  out.target_m < rig.in.pitch_pos,
+              "5r Reset re-enables correction after Hold");
+    }
+
+    // 5. 终点确认补调、确认限位与未停稳超时。
+    {
+        TensionAimRig rig;
+        rig.Step(10);
+        TensionAimOutput out = rig.Sample(164.0, 164.0);
+        Check(out.state == TensionAimState::Confirm, "5r refine rig enters Confirm once");
+        RunConfirmToCollect(rig);
+        for (int i = 0; i < 3; ++i) { out = rig.Sample(175.0, 175.0); }
+        Check(out.state == TensionAimState::Track && !out.track_target &&
+                  out.event == TensionAimEvent::None && !out.stop_hold,
+              "5r Confirm outside tolerance refines back to Track without stopping");
+        out = rig.Sample(164.0, 164.0);
+        Check(out.stop_hold && out.state == TensionAimState::Confirm,
+              "5r first refinement returns to Confirm");
+        RunConfirmToCollect(rig);
+        for (int i = 0; i < 3; ++i) { out = rig.Sample(175.0, 175.0); }
+        Check(out.state == TensionAimState::Track && out.event == TensionAimEvent::None,
+              "5r second refinement returns to Track");
+        out = rig.Sample(164.0, 164.0);
+        Check(out.state == TensionAimState::Confirm, "5r third Confirm entered");
+        RunConfirmToCollect(rig);
+        for (int i = 0; i < 3; ++i) { out = rig.Sample(175.0, 175.0); }
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
                   out.event == TensionAimEvent::Stopped,
-              "5q move limit stops the loop with Stopped without action");
+              "5r third confirmation failure reports Stopped in Hold");
+
+        TensionAimRig limit_confirm;
+        limit_confirm.in.target_n = 165.0;
+        limit_confirm.in.pitch_pos = 0.0948;
+        limit_confirm.Step(10);
+        out = limit_confirm.Sample(164.0, 164.0);
+        Check(out.state == TensionAimState::Confirm,
+              "5r Confirm limit rig enters Confirm near +95 mm");
+        RunConfirmToCollect(limit_confirm);
+        for (int i = 0; i < 3; ++i) { out = limit_confirm.Sample(170.0, 170.0); }
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                  out.event == TensionAimEvent::LimitHit,
+              "5r Confirm average beyond tolerance at +95 mm reports LimitHit");
+
+        TensionAimRig stuck;
+        stuck.Step(10);
+        out = stuck.Sample(164.0, 164.0);
+        stuck.in.pitch_settled = false;
+        bool stopped = false;
+        int steps = 0;
+        for (int i = 0; i < 60 && !stopped; ++i) {
+            out = stuck.Sample(164.0, 164.0, 100);
+            if (out.event == TensionAimEvent::Stopped) {
+                stopped = out.stop_hold && out.state == TensionAimState::Hold &&
+                    !out.track_target;
+                steps = i + 1;
+            } else {
+                Check(out.state == TensionAimState::Confirm && !out.stop_hold &&
+                          out.event == TensionAimEvent::None,
+                      "5r Confirm unsettled stays in Confirm before 4 s");
+            }
+        }
+        Check(stopped && steps == 41, "5r Confirm unsettled over 4 s reports Stopped");
+    }
+
+    // 6. 软限位、测力失效、样本超时与 25 s 总超时。
+    {
+        TensionAimRig high;
+        high.in.target_n = 161.4;
+        high.in.pitch_pos = 0.095;
+        high.Step(10);
+        TensionAimOutput out = high.Sample(200.0, 200.0);
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                  out.event == TensionAimEvent::LimitHit && !out.track_target,
+              "5r 15 m target needing less force at +95 mm reports LimitHit");
+        TensionAimRig low;
+        low.in.target_n = 161.4;
+        low.in.pitch_pos = -0.075;
+        low.Step(10);
+        out = low.Sample(100.0, 100.0);
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                  out.event == TensionAimEvent::LimitHit && !out.track_target,
+              "5r need-increase at -75 mm reports LimitHit without motion");
+        bool hold_stays = true;
+        for (int i = 0; i < 10; ++i) {
+            out = high.Sample(200.0, 200.0);
+            hold_stays = hold_stays && out.state == TensionAimState::Hold &&
+                !out.track_target && !out.stop_hold && out.event == TensionAimEvent::None;
+        }
+        Check(hold_stays, "5r LimitHit Hold stays stopped");
+    }
+    {
+        const auto check_stale = [](const char *label, auto mutate, bool confirm) {
+            TensionAimRig rig;
+            rig.Step(10);
+            if (confirm) { rig.Sample(164.0, 164.0); } else { rig.Sample(160.0, 160.0); }
+            mutate(rig.in);
+            const TensionAimOutput out = rig.Step(10);
+            Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                      out.event == TensionAimEvent::SensorStale && !out.track_target,
+                  label);
+        };
+        check_stale("5r Track invalid left sensor reports SensorStale",
+                    [](TensionAimInput &in) { in.left_valid = false; }, false);
+        check_stale("5r Track invalid right sensor reports SensorStale",
+                    [](TensionAimInput &in) { in.right_valid = false; }, false);
+        check_stale("5r Track zero left samples reports SensorStale",
+                    [](TensionAimInput &in) { in.left_samples = 0; }, false);
+        check_stale("5r Track zero right samples reports SensorStale",
+                    [](TensionAimInput &in) { in.right_samples = 0; }, false);
+        check_stale("5r Track stale left age over 500 ms reports SensorStale",
+                    [](TensionAimInput &in) { in.left_age_ms = kTensionAimFreshMs + 1; }, false);
+        check_stale("5r Track stale right age over 500 ms reports SensorStale",
+                    [](TensionAimInput &in) { in.right_age_ms = kTensionAimFreshMs + 1; }, false);
+        check_stale("5r Confirm invalid sensor reports SensorStale",
+                    [](TensionAimInput &in) { in.right_valid = false; }, true);
+        TensionAimRig age;
+        age.Step(10);
+        age.Sample(160.0, 160.0);
+        age.in.left_age_ms = kTensionAimFreshMs;
+        age.in.right_age_ms = kTensionAimFreshMs;
+        TensionAimOutput out = age.Step(10);
+        Check(out.state == TensionAimState::Track && out.event == TensionAimEvent::None &&
+                  !out.stop_hold,
+              "5r 500 ms sample age is still accepted");
+        age.in.left_age_ms = kTensionAimFreshMs + 1;
+        out = age.Step(10);
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                  out.event == TensionAimEvent::SensorStale,
+              "5r 501 ms sample age reports SensorStale");
+        TensionAimRig timeout;
+        timeout.Step(10);
+        timeout.Sample(160.0, 160.0);
+        out = timeout.Step(kTensionSampleTimeoutMs);
+        Check(out.state == TensionAimState::Track && out.event == TensionAimEvent::None &&
+                  !out.stop_hold,
+              "5r exactly 1200 ms without a new sample pair still tracks");
+        out = timeout.Step(1);
+        Check(out.stop_hold && out.state == TensionAimState::Hold &&
+                  out.event == TensionAimEvent::SensorStale,
+              "5r over 1200 ms without a new sample pair reports SensorStale");
     }
     {
         TensionAimRig total;
         total.in.target_n = 200.0;
-        total.in.pitch_min = -1.0;
-        total.in.pitch_max = 1.0;
-        int moves = 0;
-        bool stopped_event = false;
-        bool waiting_ok = true;
-        for (int cycle = 0; cycle < 12; ++cycle) {
-            TensionAimOutput out = total.FeedWindow(100.0, 100.0);
+        total.Step(10);
+        TensionAimOutput out{};
+        bool early_ok = true;
+        bool stopped_ok = false;
+        int elapsed_samples = 0;
+        for (int i = 0; i < 200; ++i) {
+            out = total.Sample(100.0, 100.0, 150);
             if (out.event == TensionAimEvent::Stopped) {
-                stopped_event = !out.set_target && out.state == TensionAimState::Hold;
+                stopped_ok = out.stop_hold && out.state == TensionAimState::Hold &&
+                    !out.track_target;
+                elapsed_samples = i + 1;
                 break;
             }
-            if (!out.set_target) { break; }
-            ++moves;
-            total.in.pitch_target = out.target_m;
-            // 每轮停稳前累计 3.9 s 未停稳（每轮计时在进 WaitSettle 时清零，单轮 < 4 s 不触发）。
-            total.in.pitch_settled = false;
-            const TensionAimOutput waiting = total.Step(3900);
-            waiting_ok = waiting_ok && waiting.state == TensionAimState::WaitSettle &&
-                !waiting.set_target;
-            total.in.pitch_settled = true;
+            early_ok = early_ok && out.track_target && !out.stop_hold &&
+                out.state == TensionAimState::Track;
         }
-        Check(stopped_event && waiting_ok && moves > 0 && moves < static_cast<int>(kTensionAimMaxMoves),
-              "5q total timeout stops the loop with Stopped before the move limit");
+        Check(early_ok, "5r large error tracks continuously before the total timeout");
+        Check(stopped_ok && elapsed_samples == 167,
+              "5r 25 s total timeout reports Stopped in Hold");
+    }
+
+    // 7. 连续闭环仿真（皮筋 0.33 N/mm，量化 2.06 N/raw，150 ms 采样）。
+    {
+        TensionAimPlant plant;
+        plant.SetInitial(0.050, 164.8, 179.5);
+        bool no_early_stop = true;
+        bool reached = false;
+        double max_observed = 0;
+        std::vector<double> speeds;
+        TensionAimOutput out{};
+        for (int tick = 0; tick < 4000; ++tick) {
+            out = plant.Step();
+            const double observed = 0.5 * (plant.in.force_left_n + plant.in.force_right_n);
+            if (observed > max_observed) { max_observed = observed; }
+            if (out.stop_hold && out.state == TensionAimState::Track) { no_early_stop = false; }
+            if (out.track_target) { speeds.push_back(out.speed_mps); }
+            if (out.event == TensionAimEvent::Reached) {
+                reached = out.state == TensionAimState::Hold && out.stop_hold &&
+                    !out.track_target;
+                break;
+            }
+            if (out.event != TensionAimEvent::None) { break; }
+        }
+        Check(reached, "5r continuous simulation 164.8->179.5 N converges to Reached");
+        Check(no_early_stop, "5r continuous simulation has no intermediate stop_hold in Track");
+        Check(speeds.size() > 2 && speeds.front() > speeds.back() &&
+                  speeds.back() >= kTensionTrackMinSpeed - 1e-9,
+              "5r track speed decreases as the force error shrinks");
+        Check(max_observed <= plant.in.target_n + plant.in.tolerance_n,
+              "5r continuous simulation does not overshoot the target tolerance");
+        const double final_obs = 0.5 * (plant.in.force_left_n + plant.in.force_right_n);
+        Check(std::fabs(final_obs - plant.in.target_n) <= plant.in.tolerance_n,
+              "5r final observed force is inside the target tolerance");
+        plant.drift_n = -3.0;
+        bool hold_ok = true;
+        for (int i = 0; i < 100; ++i) {
+            out = plant.Step();
+            hold_ok = hold_ok && out.state == TensionAimState::Hold &&
+                !out.track_target && !out.stop_hold && out.event == TensionAimEvent::None;
+        }
+        Check(hold_ok, "5r simulation Hold ignores -3 N force drift");
     }
     {
-        TensionAimRig unsettled;
-        unsettled.in.pitch_settled = false;
-        TensionAimOutput out = unsettled.Step(10);
-        bool wait_ok = out.state == TensionAimState::WaitSettle && !out.set_target;
-        for (int i = 0; i < 400; ++i) {
-            out = unsettled.Step(10);
-            wait_ok = wait_ok && out.state == TensionAimState::WaitSettle && !out.set_target;
+        TensionAimPlant plant;
+        plant.SetInitial(0.050, 185.5, 161.4);
+        TensionAimOutput out{};
+        bool limit_hit = false;
+        double final_pitch = 0.0;
+        for (int tick = 0; tick < 3000; ++tick) {
+            out = plant.Step();
+            if (out.event != TensionAimEvent::None) {
+                limit_hit = out.stop_hold && out.state == TensionAimState::Hold &&
+                    out.event == TensionAimEvent::LimitHit && !out.track_target;
+                final_pitch = plant.pitch_pos;
+                break;
+            }
         }
-        Check(wait_ok, "5q unsettled pitch stays WaitSettle before the 4 s timeout");
-        out = unsettled.Step(10);
-        Check(!out.set_target && out.state == TensionAimState::Hold &&
-                  out.event == TensionAimEvent::Stopped,
-              "5q unsettled pitch over 4 s stops with Stopped without action");
+        Check(limit_hit && final_pitch >= plant.in.pitch_max - kPitchTolerance - 1e-9,
+              "5r continuous simulation 15 m target stops with LimitHit near +95 mm");
     }
 }
 
@@ -8753,6 +9114,7 @@ int main() {
     TestFiveM();
     TestFiveO();
     TestFiveQ();
+    TestFiveR();
     std::printf("PASS: %d checks\n", checks);
     return 0;
 }

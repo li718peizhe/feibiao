@@ -112,6 +112,8 @@ private:
     bool prev_auto_aiming_ = false;
     TensionAim tension_aim_{};
     bool prev_tension_allow_ = false;
+    bool tension_armed_ = false;
+    std::uint32_t applied_tension_seq_ = 0;
     TensionPort tension_rs485_;
     HostPort host_port_;
     MotorPort slider_left_, slider_right_, pitch_, yaw_, arm_;

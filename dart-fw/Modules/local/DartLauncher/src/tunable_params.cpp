@@ -82,6 +82,30 @@ std::uint32_t ComputeSchemaHash() {
     }
     return h;
 }
+
+bool IsTensionParam(ParamId id) {
+    return id == ParamId::TensionTargetN || id == ParamId::TensionAimToleranceN ||
+           id == ParamId::TensionPitchGain;
+}
+
+bool BaseWriteAllowed(const ParamWriteGate &gate) {
+    if (gate.match_override || gate.estop || gate.busy || gate.homing ||
+        gate.cocking || gate.decocking || gate.slider_must_hold) {
+        return false;
+    }
+    if (gate.fault != SafetyFault::None) { return false; }
+    return gate.mode == Mode::Powerless || gate.mode == Mode::Manual;
+}
+
+// 48..50 专用白名单：非零 48 只允许手动 Aim 组已上膛；48=0 停止与 49/50 只需基础空闲门控。
+bool CanWriteTensionParam(const ParamWriteGate &gate, ParamId id, float value) {
+    if (!BaseWriteAllowed(gate)) { return false; }
+    if (id == ParamId::TensionTargetN && value > 0.0f) {
+        return gate.mode == Mode::Manual && gate.group == ManualGroup::Aim &&
+               gate.latch_state == LatchState::Latched;
+    }
+    return true;
+}
 }
 
 bool CanWriteParams(const ParamWriteGate &gate) {
@@ -255,7 +279,12 @@ ParamAckStatus TunableParamStore::SetParam(std::uint16_t raw_id, float value, co
     }
     actual_out = ReadField(buffers_[staging_idx], desc->id);
 
-    if (!CanWriteParams(gate)) {
+    const bool tension_param = IsTensionParam(desc->id);
+    if (tension_param) {
+        if (!CanWriteTensionParam(gate, desc->id, value)) {
+            return ParamAckStatus::ForbiddenState;
+        }
+    } else if (!CanWriteParams(gate)) {
         return ParamAckStatus::ForbiddenState;
     }
     if (!std::isfinite(value)) {
@@ -272,6 +301,12 @@ ParamAckStatus TunableParamStore::SetParam(std::uint16_t raw_id, float value, co
     }
     WriteField(buffers_[staging_idx], desc->id, target);
     actual_out = target;
+    if (tension_param) {
+        if (!pending_swap_) { pending_tension_only_ = true; }
+        if (desc->id == ParamId::TensionTargetN) { ++staging_tension_seq_; }
+    } else {
+        pending_tension_only_ = false;
+    }
     pending_swap_ = true;
     return status;
 }
@@ -282,16 +317,19 @@ ParamAckStatus TunableParamStore::ResetAll(const ParamWriteGate &gate) {
     }
     const std::size_t staging_idx = 1 - active_index_;
     buffers_[staging_idx] = RuntimeParams{};
+    pending_tension_only_ = false;
     pending_swap_ = true;
     return ParamAckStatus::Ok;
 }
 
 bool TunableParamStore::CommitSwap(const ParamWriteGate &gate) {
-    if (!pending_swap_ || !CanWriteParams(gate)) {
-        return false;
-    }
+    if (!pending_swap_) { return false; }
+    const bool allowed = pending_tension_only_ ? BaseWriteAllowed(gate) : CanWriteParams(gate);
+    if (!allowed) { return false; }
     active_index_ = 1 - active_index_;
     pending_swap_ = false;
+    pending_tension_only_ = false;
+    active_tension_seq_ = staging_tension_seq_;
     ++active_version_;
     return true;
 }

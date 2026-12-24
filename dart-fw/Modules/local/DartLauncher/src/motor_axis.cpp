@@ -37,17 +37,6 @@ bool MotorAxis::RampTo(double target, double rate) {
     jogging_ = false;
     return true;
 }
-bool MotorAxis::TrackRamp(double target, double rate) {
-    if (!Homed() || !std::isfinite(target) || !std::isfinite(rate) || rate <= 0) {
-        return false;
-    }
-    if (active_ && !jogging_ && rate_ > 0) {
-        end_ = Clamp(target, Minimum(), Maximum());
-        rate_ = rate;
-        return true;
-    }
-    return RampTo(target, rate);
-}
 bool MotorAxis::Jog(double velocity) {
     moving_ = false;
     if (home_state_ == HomeState::Failed || home_state_ == HomeState::Seeking ||

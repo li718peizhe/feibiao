@@ -39,13 +39,11 @@ void HostPort::PublishSnapshot(const TelemetryFastPayload &fast,
     gate_snapshot_ = gate;
 }
 
-bool HostPort::CommitParams(const ParamWriteGate &gate, RuntimeParams &out,
-                            std::uint32_t &version_out, std::uint32_t &tension_seq_out) {
+bool HostPort::CommitParams(const ParamWriteGate &gate, RuntimeParams &out, std::uint32_t &version_out) {
     LibXR::Mutex::LockGuard lock(param_mutex_);
     if (params_.CommitSwap(gate) || params_.ActiveVersion() != version_out) {
         out = params_.Active();
         version_out = params_.ActiveVersion();
-        tension_seq_out = params_.ActiveTensionSeq();
         return true;
     }
     return false;
@@ -129,7 +127,7 @@ void HostPort::HandleStudioFrame(const StudioFrame &frame, std::uint32_t now_ms)
     case HostMsgType::ParamList: {
         const std::size_t total = params_.Count();
         const ParamDesc *descs = params_.Descriptors();
-        std::array<float, 64> cur_vals{};
+        std::array<float, 48> cur_vals{};
         {
             LibXR::Mutex::LockGuard lock(param_mutex_);
             for (std::size_t i = 0; i < total && i < cur_vals.size(); ++i) {

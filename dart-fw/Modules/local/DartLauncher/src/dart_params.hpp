@@ -202,15 +202,6 @@ constexpr double kVisionYawSpeed = kYawCenterSpeed; // 输出轴 rad/s，RampTo 
 // 任务 5o：自动“瞄准”步视觉等待上限 s（严格小于 kAimTimeout）与在线不可用宽限 ms。
 constexpr double kVisionAutoAimTimeout = 5.0;
 constexpr std::uint32_t kVisionAimUnavailableGraceMs = 300;
-// 任务 5s：退膛空载 pitch 位置预紧定位；48 号参数单位为 mm，<= -99 为停止哨兵。
-constexpr double kTensionLeftZeroRaw = 5.0;
-constexpr double kTensionRightZeroRaw = 4.0;
-constexpr double kTensionNPerRaw = 2.06; // N/raw，4g 联合标定近似系数，遥测/力显示同源。
-constexpr double kTensionPitchSpeed = 0.010; // m/s，预紧定位与回零后手动点动上限相同。
-constexpr double kTensionPitchDisableMm = -100.0; // 参数 48 默认/停止值 mm。
-constexpr double kTensionPitchDisableThresholdMm = -99.0; // <= 此值为停止，> 此值为有效位置（含 0 mm）。
-constexpr std::uint32_t kTensionAimStableMs = 100; // pitch 停稳连续保持时间。
-constexpr std::uint32_t kTensionAimTotalTimeoutMs = 25000; // 定位总时长上限。
 constexpr double kPitchTolerance = 0.0005; // m，待标定。
 constexpr double kPitchVelocityTolerance = 0.002; // m/s，待标定。
 constexpr double kServoTolerance = Radians(1.5); // rad，待标定。

@@ -21,9 +21,8 @@ public:
                          const TelemetryEventPayload &event,
                          const ParamWriteGate &gate);
 
-    // 10 ms 安全点加锁尝试双缓冲切换，若发生版本更新则拷出最新 RuntimeParams 与拉力目标序号。
-    bool CommitParams(const ParamWriteGate &gate, RuntimeParams &out,
-                      std::uint32_t &version_out, std::uint32_t &tension_seq_out);
+    // 10 ms 安全点加锁尝试双缓冲切换，若发生版本更新则拷出最新 RuntimeParams。
+    bool CommitParams(const ParamWriteGate &gate, RuntimeParams &out, std::uint32_t &version_out);
 
     // OnMonitor 调用：当且仅当二进制会话活跃且请求静音文本时返回 true。
     bool MuteTextMonitor() const { return mute_text_.load(std::memory_order_relaxed); }

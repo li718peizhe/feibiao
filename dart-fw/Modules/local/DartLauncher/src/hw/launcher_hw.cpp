@@ -553,29 +553,19 @@ void LauncherHardware::Tick(double now, double dt) {
             if (command_.mode == Mode::Manual && !sequence_.Busy()) { Manual(command_, mode_dt_, now); }
         }
         UpdateVisionAim();
-        UpdateTensionAim();
         if (sequence_.Busy()) { sequence_.Tick(now, command_.mode != Mode::Powerless); }
         mode_dt_ = 0;
         RefreshState(now);
         const ParamWriteGate gate = BuildParamGate();
         const std::uint32_t prev_params_version = applied_params_version_;
-        std::uint32_t tension_seq = 0;
-        if (host_port_.CommitParams(gate, active_params_, applied_params_version_, tension_seq)) {
+        if (host_port_.CommitParams(gate, active_params_, applied_params_version_)) {
             slider_left_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
             slider_right_.Axis().SetGains(active_params_.slider_pos, active_params_.slider_speed);
             pitch_.Axis().SetGains(active_params_.pitch_pos, active_params_.pitch_speed);
             yaw_.Axis().SetGains(active_params_.yaw_pos, active_params_.yaw_speed);
             yaw_.Axis().SetCenterSpeed(active_params_.yaw_center_speed);
             arm_.Axis().SetGains(kArmPos, active_params_.arm_speed_gains);
-            if (applied_params_version_ != prev_params_version) {
-                vision_aim_.Reset();
-                tension_aim_.Reset();
-            }
-            if (tension_seq != applied_tension_seq_) {
-                tension_aim_.Reset();
-                TensionArmOnSeqChange(tension_armed_, applied_tension_seq_, tension_seq,
-                                      active_params_.tension_pitch_target_mm);
-            }
+            if (applied_params_version_ != prev_params_version) { vision_aim_.Reset(); }
         }
     }
     // 每拍刷新故障边沿日志与蜂鸣器；state_ 在本拍已 RefreshState 过（含流程故障）。
@@ -765,10 +755,8 @@ void LauncherHardware::PublishHostSnapshot(double now) {
     fast.rs485_l_raw = rs485_now.left.raw;
     fast.rs485_r_raw = rs485_now.right.raw;
     // 4g 联合标定近似系数 ~2.06 N/raw，零点约 -5/-4
-    fast.rs485_l_force_x10 = static_cast<std::int16_t>(
-        std::lround((rs485_now.left.raw + kTensionLeftZeroRaw) * kTensionNPerRaw * 10.0));
-    fast.rs485_r_force_x10 = static_cast<std::int16_t>(
-        std::lround((rs485_now.right.raw + kTensionRightZeroRaw) * kTensionNPerRaw * 10.0));
+    fast.rs485_l_force_x10 = static_cast<std::int16_t>(std::lround((rs485_now.left.raw + 5) * 20.6));
+    fast.rs485_r_force_x10 = static_cast<std::int16_t>(std::lround((rs485_now.right.raw + 4) * 20.6));
     fast.rc_left_x = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.left_x, -1.0, 1.0) * 100.0));
     fast.rc_right_y = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.right_y, -1.0, 1.0) * 100.0));
     fast.rc_wheel = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.wheel, -1.0, 1.0) * 100.0));
@@ -815,7 +803,6 @@ ParamWriteGate LauncherHardware::BuildParamGate() const {
     gate.cocking = sequence_.Cocking();
     gate.decocking = sequence_.Decocking();
     gate.slider_must_hold = Safety::SliderMustHold(state_);
-    gate.group = command_.group;
     return gate;
 }
 
@@ -859,61 +846,6 @@ void LauncherHardware::UpdateVisionAim() {
         XR_LOG_INFO("视觉瞄准: 停止 yaw=%.2fdeg", vis.frame.yaw_rad * 180.0 / kPi);
         break;
     case VisionAimEvent::None:
-        break;
-    }
-}
-
-void LauncherHardware::UpdateTensionAim() {
-    const std::uint32_t now_ms = LibXR::Timebase::GetMilliseconds();
-    TensionGateInput gi{};
-    gi.pitch_installed = kPitchInstalled;
-    gi.pitch_homed = pitch_.Axis().Homed();
-    gi.pitch_homing = Homing(pitch_.Axis());
-    gi.mode = command_.mode;
-    gi.group = command_.group;
-    gi.pitch_rate = command_.pitch_rate;
-    gi.latch_state = state_.latch_state;
-    gi.sequence_busy = sequence_.Busy();
-    gi.slider_must_hold = Safety::SliderMustHold(state_);
-    gi.fault = state_.fault;
-    gi.estop = command_.estop;
-    gi.match_override = command_.match_override;
-    gi.leave_manual = command_.leave_manual;
-    gi.remote_online = state_.remote_online;
-    gi.target_mm = active_params_.tension_pitch_target_mm;
-    const bool gate_ok = TensionGateOk(gi);
-    const bool allow = TensionArmAllow(tension_armed_, gate_ok);
-    TensionAimInput in{};
-    in.now_ms = now_ms;
-    in.allow = allow;
-    in.target_mm = active_params_.tension_pitch_target_mm;
-    in.pitch_settled = pitch_.Axis().Settled(kPitchTolerance, kPitchVelocityTolerance);
-    in.pitch_pos = pitch_.Axis().Position();
-    in.pitch_min = pitch_.Axis().Minimum();
-    in.pitch_max = pitch_.Axis().Maximum();
-    const TensionAimOutput out = tension_aim_.Update(in);
-    if (out.start_ramp) { pitch_.Axis().RampTo(out.target_m, kTensionPitchSpeed); }
-    const bool falling = prev_tension_allow_ && !allow;
-    if ((out.stop_hold || falling) && command_.pitch_rate == 0.0 &&
-        pitch_.Axis().Homed() && !Homing(pitch_.Axis())) {
-        pitch_.Axis().HoldPosition();
-    }
-    if (falling) { tension_aim_.Reset(); }
-    prev_tension_allow_ = allow;
-    const double pitch_mm = pitch_.Axis().Position() * 1000.0;
-    switch (out.event) {
-    case TensionAimEvent::Reached:
-        XR_LOG_INFO("预紧到位 pi=%.1fmm(目标%.1f)", pitch_mm,
-                    active_params_.tension_pitch_target_mm);
-        break;
-    case TensionAimEvent::LimitHit:
-        XR_LOG_WARN("预紧触限 pi=%.1fmm(请求%.1f)", pitch_mm,
-                    active_params_.tension_pitch_target_mm);
-        break;
-    case TensionAimEvent::Stopped:
-        XR_LOG_WARN("预紧定位超时 pi=%.1fmm", pitch_mm);
-        break;
-    case TensionAimEvent::None:
         break;
     }
 }

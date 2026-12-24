@@ -50,10 +50,9 @@ enum class ParamId : std::uint16_t {
     ArmSpeed = 35,
     ServoSpeed = 36,
 
-    // 37..44 保留给 5l；5m 使用 45..46；47 预留给 5p；48 用于 5s（5q/5r 的 49/50 已移除）。
+    // 37..44 保留给 5l；5m 使用 45..46。
     VisionYawGain = 45,
     VisionAimTolerance = 46,
-    TensionPitchTargetMm = 48,
 };
 
 struct ParamDesc {
@@ -79,7 +78,6 @@ struct RuntimeParams {
     double servo_speed = kServoSpeed;
     double vision_yaw_gain = kVisionYawGain;
     double vision_aim_tolerance = kVisionAimTolerance;
-    double tension_pitch_target_mm = kTensionPitchDisableMm;
 };
 
 struct ParamWriteGate {
@@ -93,7 +91,6 @@ struct ParamWriteGate {
     bool cocking = false;
     bool decocking = false;
     bool slider_must_hold = false;
-    ManualGroup group = ManualGroup::Aim;
 };
 
 bool CanWriteParams(const ParamWriteGate &gate);
@@ -116,8 +113,6 @@ public:
     bool CommitSwap(const ParamWriteGate &gate);
     bool PendingSwap() const { return pending_swap_; }
     std::uint32_t ActiveVersion() const { return active_version_; }
-    // 每次写入 48 都会递增 staging 序号，提交后 active 序号变化用于单次武装。
-    std::uint32_t ActiveTensionSeq() const { return active_tension_seq_; }
     const RuntimeParams &Active() const { return buffers_[active_index_]; }
 
 private:
@@ -127,9 +122,6 @@ private:
     std::array<RuntimeParams, 2> buffers_{};
     std::size_t active_index_ = 0;
     bool pending_swap_ = false;
-    bool pending_tension_only_ = false;
-    std::uint32_t staging_tension_seq_ = 0;
-    std::uint32_t active_tension_seq_ = 0;
     std::uint32_t active_version_ = 1;
     std::uint32_t schema_hash_ = 0;
 };

@@ -780,24 +780,22 @@ button.recording .rec-dot {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 1px;
-  padding: 0 3px;
+  gap: 2px;
+  padding: 0 8px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
-  overflow-x: auto;
 }
 
 .tab-btn {
   height: 28px;
-  padding: 0 3px;
+  padding: 0 11px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  gap: 2px;
-  white-space: nowrap;
+  gap: 6px;
 }
 
 .tab-btn:hover {
@@ -812,16 +810,16 @@ button.recording .rec-dot {
 }
 
 .tab-count {
-  padding: 0 3px;
-  min-width: 14px;
-  height: 14px;
-  line-height: 14px;
+  padding: 0 5px;
+  min-width: 17px;
+  height: 16px;
+  line-height: 16px;
   text-align: center;
   border-radius: 999px;
   background: var(--border);
   color: var(--text-secondary);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .tab-count.dirty {
@@ -1043,11 +1041,6 @@ input[type="range"]::-webkit-slider-thumb:hover {
   overflow: hidden;
 }
 
-/* 右栏内容较多时由 .telem-scroll 滚动，卡片保持自身高度不被 flex-shrink 压扁裁切 */
-.telem-scroll > .telem-card {
-  flex-shrink: 0;
-}
-
 .telem-card-head {
   padding: 5px 9px;
   background: var(--bg-elevated);
@@ -1124,227 +1117,6 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .log-line.warn .log-msg { color: #fbbf24; }
 .log-line.err .log-msg { color: #f87171; }
 .log-line.info .log-msg { color: var(--text-secondary); }
-
-/* Tension Control Tab (5q) */
-.tension-body {
-  padding: 9px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.tension-gate-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding: 8px;
-}
-
-.tension-chip {
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-family: var(--mono);
-  font-size: 11px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-}
-
-.tension-chip.ok {
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.45);
-  background: var(--up-dim);
-}
-
-.tension-chip.fail {
-  color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.45);
-  background: var(--danger-dim);
-}
-
-.tension-gate-reasons {
-  padding: 0 10px 8px;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.tension-gate-reasons.ok { color: #34d399; }
-.tension-gate-reasons.fail { color: #fbbf24; }
-
-.tension-group-hint {
-  padding: 6px 10px 8px;
-  border-top: 1px dashed var(--border);
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.tension-mode-group {
-  align-self: flex-start;
-}
-
-.tension-slider-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.tension-slider-row input[type="range"] {
-  flex: 1;
-  min-width: 0;
-}
-
-.tension-slider-row input[type="number"] {
-  width: 82px;
-}
-
-.tension-unit {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.tension-mapped {
-  font-family: var(--mono);
-  font-size: 11.5px;
-  color: var(--text-primary);
-  margin-bottom: 6px;
-}
-
-.tension-yellow-hint {
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  background: var(--warn-dim);
-  color: #fbbf24;
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-.tension-orange-hint {
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(249, 115, 22, 0.6);
-  background: var(--down-dim);
-  color: #fdba74;
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-.tension-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.tension-actions button {
-  flex: 1;
-}
-
-.tension-actions button:disabled,
-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.tension-kv-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-.tension-kv-row input[type="number"] {
-  width: 72px;
-}
-
-.tension-r2r-auto {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-}
-
-.tension-r2r-auto input[type="checkbox"] {
-  width: auto;
-  height: auto;
-  margin: 0;
-}
-
-.tension-r2r-status {
-  padding: 6px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: #0d131c;
-  color: var(--text-secondary);
-  font-size: 11px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-}
-
-.tension-map-table-wrap {
-  overflow-x: auto;
-  padding: 6px;
-}
-
-.tension-map-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-
-.tension-map-table th {
-  text-align: left;
-  color: var(--text-muted);
-  font-weight: 500;
-  padding: 3px 4px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.tension-map-table td {
-  padding: 3px;
-}
-
-.tension-map-table input {
-  width: 100%;
-  min-width: 0;
-  height: 24px;
-  font-size: 11px;
-  padding: 0 5px;
-}
-
-.tension-map-table td:nth-child(1) input { width: 62px; }
-.tension-map-table td:nth-child(2) input { width: 70px; }
-.tension-map-table td:nth-child(3) input { width: 60px; }
-.tension-map-table td:nth-child(4) input { width: 110px; }
-.tension-map-table td:nth-child(5) { width: 28px; }
-
-.tension-csv {
-  width: 100%;
-  min-height: 92px;
-  resize: vertical;
-  padding: 6px 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--text-primary);
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  outline: none;
-  white-space: pre;
-  overflow-x: auto;
-}
-
-.tension-csv:focus {
-  border-color: var(--accent);
-}
 
 /* Dialogs */
 dialog {

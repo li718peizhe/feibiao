@@ -57,9 +57,7 @@ constexpr ParamDesc kParamTable[] = {
     {ParamId::VisionAimTolerance, "kVisionAimTolerance", 0.0005f, 0.0175f,
      static_cast<float>(kVisionAimTolerance), true},
 
-    {ParamId::TensionTargetN, "kTensionTargetN", 0.0f, 230.0f, 0.0f, true},
-    {ParamId::TensionAimToleranceN, "kTensionAimToleranceN", 0.5f, 10.0f, 1.5f, true},
-    {ParamId::TensionPitchGain, "kTensionPitchGain", 0.0f, 0.010f, 0.0025f, true},
+    {ParamId::TensionPitchTargetMm, "kTensionPitchTargetMm", -100.0f, 120.0f, -100.0f, true},
 };
 
 std::uint32_t Fnv1aMix(std::uint32_t hash, const void *data, std::size_t len) {
@@ -84,8 +82,7 @@ std::uint32_t ComputeSchemaHash() {
 }
 
 bool IsTensionParam(ParamId id) {
-    return id == ParamId::TensionTargetN || id == ParamId::TensionAimToleranceN ||
-           id == ParamId::TensionPitchGain;
+    return id == ParamId::TensionPitchTargetMm;
 }
 
 bool BaseWriteAllowed(const ParamWriteGate &gate) {
@@ -97,12 +94,12 @@ bool BaseWriteAllowed(const ParamWriteGate &gate) {
     return gate.mode == Mode::Powerless || gate.mode == Mode::Manual;
 }
 
-// 48..50 专用白名单：非零 48 只允许手动 Aim 组已上膛；48=0 停止与 49/50 只需基础空闲门控。
-bool CanWriteTensionParam(const ParamWriteGate &gate, ParamId id, float value) {
+// 48 专用白名单：有效位置只允许退膛（Released）手动 Aim 组；<= -99 停止只需基础空闲门控。
+bool CanWriteTensionParam(const ParamWriteGate &gate, float value) {
     if (!BaseWriteAllowed(gate)) { return false; }
-    if (id == ParamId::TensionTargetN && value > 0.0f) {
+    if (value > kTensionPitchDisableThresholdMm) {
         return gate.mode == Mode::Manual && gate.group == ManualGroup::Aim &&
-               gate.latch_state == LatchState::Latched;
+               gate.latch_state == LatchState::Released;
     }
     return true;
 }
@@ -200,9 +197,7 @@ float TunableParamStore::ReadField(const RuntimeParams &p, ParamId id) {
     case ParamId::VisionYawGain: return static_cast<float>(p.vision_yaw_gain);
     case ParamId::VisionAimTolerance: return static_cast<float>(p.vision_aim_tolerance);
 
-    case ParamId::TensionTargetN: return static_cast<float>(p.tension_target_n);
-    case ParamId::TensionAimToleranceN: return static_cast<float>(p.tension_aim_tolerance_n);
-    case ParamId::TensionPitchGain: return static_cast<float>(p.tension_pitch_gain);
+    case ParamId::TensionPitchTargetMm: return static_cast<float>(p.tension_pitch_target_mm);
     }
     return 0.0f;
 }
@@ -252,9 +247,7 @@ void TunableParamStore::WriteField(RuntimeParams &p, ParamId id, float v) {
     case ParamId::VisionYawGain: p.vision_yaw_gain = v; break;
     case ParamId::VisionAimTolerance: p.vision_aim_tolerance = v; break;
 
-    case ParamId::TensionTargetN: p.tension_target_n = v; break;
-    case ParamId::TensionAimToleranceN: p.tension_aim_tolerance_n = v; break;
-    case ParamId::TensionPitchGain: p.tension_pitch_gain = v; break;
+    case ParamId::TensionPitchTargetMm: p.tension_pitch_target_mm = v; break;
     }
 }
 
@@ -281,7 +274,7 @@ ParamAckStatus TunableParamStore::SetParam(std::uint16_t raw_id, float value, co
 
     const bool tension_param = IsTensionParam(desc->id);
     if (tension_param) {
-        if (!CanWriteTensionParam(gate, desc->id, value)) {
+        if (!CanWriteTensionParam(gate, value)) {
             return ParamAckStatus::ForbiddenState;
         }
     } else if (!CanWriteParams(gate)) {
@@ -303,7 +296,7 @@ ParamAckStatus TunableParamStore::SetParam(std::uint16_t raw_id, float value, co
     actual_out = target;
     if (tension_param) {
         if (!pending_swap_) { pending_tension_only_ = true; }
-        if (desc->id == ParamId::TensionTargetN) { ++staging_tension_seq_; }
+        ++staging_tension_seq_;
     } else {
         pending_tension_only_ = false;
     }

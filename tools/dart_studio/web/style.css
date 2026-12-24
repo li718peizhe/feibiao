@@ -1247,6 +1247,46 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.tension-kv-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.tension-kv-row input[type="number"] {
+  width: 72px;
+}
+
+.tension-r2r-auto {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.tension-r2r-auto input[type="checkbox"] {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+.tension-r2r-status {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #0d131c;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
 .tension-map-table-wrap {
   overflow-x: auto;
   padding: 6px;

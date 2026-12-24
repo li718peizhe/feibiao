@@ -574,7 +574,7 @@ void LauncherHardware::Tick(double now, double dt) {
             if (tension_seq != applied_tension_seq_) {
                 tension_aim_.Reset();
                 TensionArmOnSeqChange(tension_armed_, applied_tension_seq_, tension_seq,
-                                      active_params_.tension_target_n);
+                                      active_params_.tension_pitch_target_mm);
             }
         }
     }
@@ -880,54 +880,38 @@ void LauncherHardware::UpdateTensionAim() {
     gi.match_override = command_.match_override;
     gi.leave_manual = command_.leave_manual;
     gi.remote_online = state_.remote_online;
-    gi.target_n = active_params_.tension_target_n;
-    gi.gain_m_per_n = active_params_.tension_pitch_gain;
+    gi.target_mm = active_params_.tension_pitch_target_mm;
     const bool gate_ok = TensionGateOk(gi);
     const bool allow = TensionArmAllow(tension_armed_, gate_ok);
-    const TensionSnapshot rs485 = tension_rs485_.Read();
-    const double force_left_n = (rs485.left.raw + kTensionLeftZeroRaw) * kTensionNPerRaw;
-    const double force_right_n = (rs485.right.raw + kTensionRightZeroRaw) * kTensionNPerRaw;
     TensionAimInput in{};
     in.now_ms = now_ms;
     in.allow = allow;
-    in.target_n = active_params_.tension_target_n;
-    in.tolerance_n = active_params_.tension_aim_tolerance_n;
-    in.gain_m_per_n = active_params_.tension_pitch_gain;
-    in.force_left_n = force_left_n;
-    in.force_right_n = force_right_n;
-    in.left_valid = rs485.left.valid;
-    in.right_valid = rs485.right.valid;
-    in.left_samples = rs485.left.samples;
-    in.right_samples = rs485.right.samples;
-    in.left_age_ms = rs485.left.age_ms;
-    in.right_age_ms = rs485.right.age_ms;
+    in.target_mm = active_params_.tension_pitch_target_mm;
     in.pitch_settled = pitch_.Axis().Settled(kPitchTolerance, kPitchVelocityTolerance);
     in.pitch_pos = pitch_.Axis().Position();
-    in.pitch_target = pitch_.Axis().Target();
     in.pitch_min = pitch_.Axis().Minimum();
     in.pitch_max = pitch_.Axis().Maximum();
     const TensionAimOutput out = tension_aim_.Update(in);
-    if (out.track_target) { pitch_.Axis().TrackRamp(out.target_m, out.speed_mps); }
+    if (out.start_ramp) { pitch_.Axis().RampTo(out.target_m, kTensionPitchSpeed); }
     const bool falling = prev_tension_allow_ && !allow;
-    if ((out.stop_hold || falling) && command_.pitch_rate == 0.0) {
+    if ((out.stop_hold || falling) && command_.pitch_rate == 0.0 &&
+        pitch_.Axis().Homed() && !Homing(pitch_.Axis())) {
         pitch_.Axis().HoldPosition();
     }
     if (falling) { tension_aim_.Reset(); }
     prev_tension_allow_ = allow;
-    const double obs = 0.5 * (force_left_n + force_right_n);
     const double pitch_mm = pitch_.Axis().Position() * 1000.0;
     switch (out.event) {
     case TensionAimEvent::Reached:
-        XR_LOG_INFO("拉力到位 %.1f/%.1fN pi=%.1fmm", obs, active_params_.tension_target_n, pitch_mm);
+        XR_LOG_INFO("预紧到位 pi=%.1fmm(目标%.1f)", pitch_mm,
+                    active_params_.tension_pitch_target_mm);
         break;
     case TensionAimEvent::LimitHit:
-        XR_LOG_WARN("拉力触限 %.1f/%.1fN pi=%.1fmm", obs, active_params_.tension_target_n, pitch_mm);
-        break;
-    case TensionAimEvent::SensorStale:
-        XR_LOG_WARN("拉力测力失效，闭环停止");
+        XR_LOG_WARN("预紧触限 pi=%.1fmm(请求%.1f)", pitch_mm,
+                    active_params_.tension_pitch_target_mm);
         break;
     case TensionAimEvent::Stopped:
-        XR_LOG_WARN("拉力闭环停止 %.1f/%.1fN", obs, active_params_.tension_target_n);
+        XR_LOG_WARN("预紧定位超时 pi=%.1fmm", pitch_mm);
         break;
     case TensionAimEvent::None:
         break;

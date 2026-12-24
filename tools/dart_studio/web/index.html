@@ -408,7 +408,7 @@
             </div>
           </div>
 
-          <!-- Tab: 拉力控制（任务 5q） -->
+          <!-- Tab: 拉力控制（任务 5q/5s） -->
           <div class="tab-content" id="tabTension">
             <div class="telem-scroll">
               <div class="telem-card">
@@ -416,12 +416,12 @@
                 <div class="tension-gate-chips" id="tensionGateChips"></div>
                 <div class="tension-gate-reasons" id="tensionGateReasons">等待实时遥测…</div>
                 <div class="tension-group-hint">
-                  先上膛回顶（<b>latch=1</b>）、手动 Aim 组（<b>左拨杆上</b>）、摇杆回中，门控全绿后再点应用；切组/退膛/推摇杆会立即停且切回不会自启动，需重新应用。停止按钮（写 48=0）始终可点。
+                  退膛松弦（<b>latch=2</b>）+ 手动 Aim 组（<b>左拨杆上</b>）+ 摇杆回中 → 应用目标空载走 pitch → 上膛自动校验并更新 <b>R2R 偏置</b>；切组/上膛/推摇杆立即刹停且切回不自启；停止写 <b>48=-100</b> 始终可点。
                 </div>
               </div>
 
               <div class="telem-card">
-                <div class="telem-card-head">目标拉力下发</div>
+                <div class="telem-card-head">空载目标 pitch 下发（退膛定位 → 上膛校验）</div>
                 <div class="tension-body">
                   <div class="seg-group tension-mode-group">
                     <button class="seg-btn active" id="tensionModeDistanceBtn" onclick="setTensionMode('distance')">距离滑条 15.0–25.0 m</button>
@@ -434,20 +434,20 @@
                       <span class="tension-unit">m</span>
                     </div>
                     <div class="tension-mapped" id="tensionMappedInfo">—</div>
-                    <div class="tension-yellow-hint" id="tensionMapHint">3 点混合口径占位曲线（16.2 m 为 1.4 m 靶心，21.4/22.39 m 为地面落点），待今晚补采修正</div>
+                    <div class="tension-yellow-hint" id="tensionMapHint">3 点混合口径占位曲线（16.2 m 为 1.4 m 靶心，21.4/22.39 m 为地面落点），映射表含 pitch≈mm 点，待今晚补采修正</div>
                   </div>
                   <div id="tensionForcePanel" style="display:none">
                     <div class="tension-slider-row">
                       <input type="number" id="tensionDirectForce" min="0" max="230" step="0.1" value="179.5" oninput="updateTensionTargetPreview()" />
-                      <span class="tension-unit">N（0–230，直接写 ParamId 48）</span>
+                      <span class="tension-unit">N（0–230，力→pitch→写 48 mm）</span>
                     </div>
                   </div>
                   <div class="tension-actions">
-                    <button class="primary" id="tensionApplyBtn" onclick="applyTensionTarget()" disabled>应用目标</button>
-                    <button class="danger" id="tensionStopBtn" onclick="stopTensionLoop()">停止闭环（写 48=0）</button>
+                    <button class="primary" id="tensionApplyBtn" onclick="applyTensionTarget()" disabled>应用目标（空载定位）</button>
+                    <button class="danger" id="tensionStopBtn" onclick="stopTensionLoop()">停止（写 48=-100）</button>
                   </div>
                   <div class="tension-mapped" id="tensionPitchEst">—</div>
-                  <div class="tension-orange-hint" id="tensionUnreachableHint" style="display:none">预计超出 +95 mm 上软限位，15 m 可能机械不可达，闭环将停在软限位、不报错</div>
+                  <div class="tension-orange-hint" id="tensionUnreachableHint" style="display:none">目标 pitch 超出 [-75, 95] mm 软限位，固件将夹到软限位并报「预紧触限」</div>
                 </div>
               </div>
 
@@ -460,17 +460,41 @@
                   <div class="telem-kv"><span class="telem-k">F_L 左侧力</span><span class="telem-v" id="tvTenFL">-</span></div>
                   <div class="telem-kv"><span class="telem-k">F_R 右侧力</span><span class="telem-v" id="tvTenFR">-</span></div>
                   <div class="telem-kv"><span class="telem-k">双端观测均值（非合力）</span><span class="telem-v" id="tvTenMean">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">目标拉力 (48)</span><span class="telem-v" id="tvTenTarget">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">目标拉力（UI）</span><span class="telem-v" id="tvTenTarget">-</span></div>
                   <div class="telem-kv"><span class="telem-k">偏差（目标−均值）</span><span class="telem-v" id="tvTenErr">-</span></div>
                   <div class="telem-kv"><span class="telem-k">pitch_pos</span><span class="telem-v" id="tvTenPiPos">-</span></div>
                   <div class="telem-kv"><span class="telem-k">pitch_target</span><span class="telem-v" id="tvTenPiTgt">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">容差 / 增益</span><span class="telem-v" id="tvTenParams">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">容差 / 48 / R2R</span><span class="telem-v" id="tvTenParams">-</span></div>
                 </div>
               </div>
 
               <div class="telem-card">
                 <div class="telem-card-head" style="display:flex; justify-content:space-between; align-items:center;">
-                  <span>距离—拉力映射表（占位，可编辑，存 localStorage）</span>
+                  <span>上膛测力校验 / R2R 偏置（不自动动机构）</span>
+                  <span class="pill" id="r2rStatePill">待采样</span>
+                </div>
+                <div class="tension-body">
+                  <div class="tension-kv-row">
+                    <span>R2R 偏置</span><span class="telem-v" id="r2rBiasValue">+0.0 mm</span>
+                    <span>柔度</span>
+                    <input type="number" id="r2rCompliance" min="0.5" max="10" step="0.1" value="3.0" oninput="onR2rComplianceChange()" />
+                    <span class="tension-unit">mm/N</span>
+                  </div>
+                  <label class="tension-r2r-auto">
+                    <input type="checkbox" id="r2rAuto" checked onchange="onR2rAutoChange()" />
+                    <span>上膛后自动更新 R2R 偏置</span>
+                  </label>
+                  <div class="tension-actions">
+                    <button class="sm" id="r2rAdoptBtn" onclick="adoptR2rSuggestion()" disabled>采纳修正</button>
+                    <button class="sm danger" id="r2rResetBtn" onclick="resetR2rBias()">清零 R2R 偏置</button>
+                  </div>
+                  <div class="tension-r2r-status" id="r2rStatus">退膛后应用目标，上膛 0.5 s 后自动抓拍双端实测力校验。</div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head" style="display:flex; justify-content:space-between; align-items:center;">
+                  <span>距离—拉力—pitch 映射表（占位，可编辑，存 localStorage）</span>
                   <span>
                     <button class="sm" onclick="addTensionMapPoint()">添加点</button>
                     <button class="sm" onclick="resetTensionMap()">重置</button>
@@ -815,7 +839,7 @@
       } else if (d.type === "param_info") {
         params[d.param_id] = d;
         scheduleParamRender();
-        if (d.param_id >= 48 && d.param_id <= 50) updateTensionUI(lastFastTelemetry);
+        if (d.param_id === 48) updateTensionUI(lastFastTelemetry);
       } else if (d.type === "param_ack") {
         const ok = d.status === 0 || d.status === 1;
         log(`PARAM_ACK #${d.param_id} = ${d.actual_value.toFixed(4)} [${d.status_name}]`, ok ? "ok" : "err");
@@ -823,8 +847,15 @@
           params[d.param_id].current_val = d.actual_value;
           updateParamRowInPlace(d.param_id);
         }
-        if (ok && d.param_id === 48) tensionAppliedTarget = d.actual_value;
-        if (ok && d.param_id >= 48 && d.param_id <= 50) updateTensionUI(lastFastTelemetry);
+        if (ok && d.param_id === 48) {
+          if (!Number.isFinite(tensionAppliedPitchMm) ||
+              Math.abs(d.actual_value - tensionAppliedPitchMm) > 0.05) {
+            lastAppliedTargetN = 0;
+            lastAppliedPitchMm = NaN;
+          }
+          tensionAppliedPitchMm = d.actual_value;
+          updateTensionUI(lastFastTelemetry);
+        }
       } else if (d.type === "record") {
         recording = d.recording;
         const btn = document.getElementById("recBtn");
@@ -986,6 +1017,7 @@
       lastFastTelemetry = d;
       twin.updateOverlay(d);
       scope.push(Object.assign({}, d, lastVisionSample));
+      updateTensionR2r(d);
       updateTensionUI(d);
     }
 
@@ -998,6 +1030,7 @@
       set("tvVisState", "-"); set("tvVisYaw", "-"); set("tvVisDir", "-"); set("tvVisDist", "-");
       set("tvVisTs", "-"); set("tvVisToff", "-"); set("tvVisAge", "-"); set("tvVisStat", "-");
       // 仅重置固件遥测侧；BIAO sidecar 由自己的消息驱动，不随 C 板断开而清空
+      resetTensionR2rCycle();
       updateTensionUI(null);
     }
 
@@ -1187,7 +1220,9 @@
 
     function clearParams() {
       Object.keys(params).forEach((k) => delete params[k]);
-      tensionAppliedTarget = 0;
+      tensionAppliedPitchMm = TENSION_STOP_MM;
+      lastAppliedTargetN = 0;
+      lastAppliedPitchMm = NaN;
       if (paramRenderTimer) {
         clearTimeout(paramRenderTimer);
         paramRenderTimer = null;
@@ -1311,7 +1346,7 @@
                 <span class="dirty-dot" title="已偏离默认值"></span>
                 <span class="param-name" title="${p.name} (范围 ${p.min_val} ~ ${p.max_val})">${p.name}</span>
               </div>
-              <span class="param-def" title="dart_params.hpp 默认值">def ${p.default_val.toFixed(4)}</span>
+              <span class="param-def" title="dart_params.hpp 默认值">def ${p.default_val.toFixed(4)}${p.param_id === 48 ? " mm" : ""}</span>
             </div>
             <div class="param-row-ctrl">
               <input type="range" min="${p.min_val}" max="${p.max_val}" step="${step}" value="${p.current_val}" />
@@ -1358,8 +1393,9 @@
         box.appendChild(grp);
       });
     }
-    // ==== 拉力控制（任务 5q）：占位映射表 + 门控 + 实时拉力卡 + 采数辅助 ====
+    // ==== 拉力控制（任务 5s）：退膛空载定位 + 上膛测力校验 / R2R 偏置 ====
     const TENSION_MAP_KEY = "dartstudio.tensionMap.v1";
+    const TENSION_R2R_KEY = "dartstudio.tensionR2r.v1";
     const DEFAULT_TENSION_MAP = [
       { distance: 16.2, force: 164.8, pitch_mm: 89.6, note: "1.4m 靶心实测" },
       { distance: 21.4, force: 179.5, pitch_mm: 50.5, note: "地面实测" },
@@ -1368,14 +1404,48 @@
     const TENSION_SLOPE_BELOW = 2.83;
     const TENSION_SLOPE_ABOVE = 3.35;
     const TENSION_MAP_MAX_N = 220;
+    const TENSION_TOLERANCE_N = 1.5;
+    const TENSION_STOP_MM = -100;
+    const TENSION_STOP_THRESHOLD_MM = -99;
+    const TENSION_PITCH_SLOPE_MM_PER_N = -3.0;
+    const TENSION_PITCH_DEFAULT_FORCE_N = 164.8;
+    const TENSION_PITCH_DEFAULT_MM = 89.6;
+    const TENSION_PITCH_SOFT_MIN_MM = -75;
+    const TENSION_PITCH_SOFT_MAX_MM = 95;
+    const TENSION_PITCH_CMD_MIN_MM = -98;
+    const TENSION_PITCH_CMD_MAX_MM = 120;
+    const R2R_SAMPLE_DELAY_MS = 500;
+    const R2R_SAMPLE_FRAMES = 10;
+    const R2R_MIN_STATION_FORCE_N = 80;
+    const R2R_DEADBAND_N = 1.5;
+    const R2R_DAMPING = 0.7;
+    const R2R_STEP_LIMIT_MM = 15;
+    const R2R_BIAS_LIMIT_MM = 40;
+    const R2R_PITCH_MATCH_MM = 2.0;
+    const DEFAULT_TENSION_R2R = { bias_mm: 0, auto: true, compliance: 3.0 };
+    const DEFAULT_TENSION_R2R_STATUS = "退膛后应用目标，上膛 0.5 s 后自动抓拍双端实测力校验。";
+
     let tensionMode = "distance";
     let tensionMap = loadTensionMap();
-    let tensionAppliedTarget = 0;
+    let tensionAppliedPitchMm = TENSION_STOP_MM;
+    let lastAppliedTargetN = 0;
+    let lastAppliedPitchMm = NaN;
     let tensionCsvRows = [];
+    let tensionR2r = loadTensionR2r();
+    let tensionR2rPendingSuggestion = null;
+    let tensionR2rCycleActive = false;
+    let tensionR2rCycleSampled = false;
+    let tensionR2rStableStart = null;
+    let tensionR2rFrames = [];
+    let tensionR2rLastResult = null;
 
     function escapeHtmlAttr(value) {
       return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
         .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function clampNumber(value, low, high) {
+      return Math.max(low, Math.min(high, value));
     }
 
     function loadTensionMap() {
@@ -1404,6 +1474,30 @@
       } catch (e) { /* 存储不可用时仅保留内存映射表 */ }
     }
 
+    function loadTensionR2r() {
+      try {
+        const raw = window.localStorage.getItem(TENSION_R2R_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const bias = Number(parsed.bias_mm);
+          const compliance = Number(parsed.compliance);
+          return {
+            bias_mm: Number.isFinite(bias) ? clampNumber(bias, -R2R_BIAS_LIMIT_MM, R2R_BIAS_LIMIT_MM) : 0,
+            auto: parsed.auto !== false,
+            compliance: Number.isFinite(compliance) && compliance > 0 ?
+              clampNumber(compliance, 0.5, 10) : 3.0,
+          };
+        }
+      } catch (e) { /* 存储不可读时回退默认 R2R */ }
+      return { ...DEFAULT_TENSION_R2R };
+    }
+
+    function saveTensionR2r() {
+      try {
+        window.localStorage.setItem(TENSION_R2R_KEY, JSON.stringify(tensionR2r));
+      } catch (e) { /* 存储不可用时仅保留内存 R2R */ }
+    }
+
     function tensionSortedPoints() {
       return tensionMap
         .filter((p) => Number.isFinite(Number(p.distance)) && Number.isFinite(Number(p.force)))
@@ -1411,11 +1505,19 @@
         .sort((a, b) => a.distance - b.distance);
     }
 
+    function tensionPitchForcePoints() {
+      return tensionMap
+        .filter((p) => Number.isFinite(Number(p.force)) &&
+            p.pitch_mm !== null && Number.isFinite(Number(p.pitch_mm)))
+        .map((p) => ({ force: Number(p.force), pitch_mm: Number(p.pitch_mm) }))
+        .sort((a, b) => a.force - b.force);
+    }
+
     function clampTensionForce(value) {
       return Math.max(0, Math.min(TENSION_MAP_MAX_N, value));
     }
 
-    function tensionTargetForDistance(distance) {
+    function tensionForceForDistance(distance) {
       const pts = tensionSortedPoints();
       if (!pts.length) return 164.8;
       if (distance <= pts[0].distance) {
@@ -1436,15 +1538,43 @@
       return clampTensionForce(last.force);
     }
 
+    function tensionPitchForForce(force) {
+      const pts = tensionPitchForcePoints();
+      if (!pts.length) {
+        return TENSION_PITCH_DEFAULT_MM +
+          (force - TENSION_PITCH_DEFAULT_FORCE_N) * TENSION_PITCH_SLOPE_MM_PER_N;
+      }
+      if (force <= pts[0].force) {
+        return pts[0].pitch_mm + (force - pts[0].force) * TENSION_PITCH_SLOPE_MM_PER_N;
+      }
+      const last = pts[pts.length - 1];
+      if (force >= last.force) {
+        return last.pitch_mm + (force - last.force) * TENSION_PITCH_SLOPE_MM_PER_N;
+      }
+      for (let i = 0; i < pts.length - 1; ++i) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (force >= a.force && force <= b.force) {
+          if (b.force === a.force) return b.pitch_mm;
+          return a.pitch_mm + (b.pitch_mm - a.pitch_mm) * (force - a.force) / (b.force - a.force);
+        }
+      }
+      return last.pitch_mm;
+    }
+
     function isTensionExtrapolated(distance) {
       const pts = tensionSortedPoints();
       if (!pts.length) return false;
       return distance < pts[0].distance - 1e-9 || distance > pts[pts.length - 1].distance + 1e-9;
     }
 
+    function clampTensionPitchCmd(pitchMm) {
+      return clampNumber(pitchMm, TENSION_PITCH_CMD_MIN_MM, TENSION_PITCH_CMD_MAX_MM);
+    }
+
     function tensionCurrentTarget() {
-      const v = params[48] ? Number(params[48].current_val) : Number(tensionAppliedTarget);
-      return Number.isFinite(v) ? v : 0;
+      const v = params[48] ? Number(params[48].current_val) : Number(tensionAppliedPitchMm);
+      return Number.isFinite(v) ? v : TENSION_STOP_MM;
     }
 
     function computeTensionGate(d) {
@@ -1453,7 +1583,7 @@
         { label: "手动模式", ok: d.mode === 1 },
         { label: "瞄准组（左拨杆上）", ok: ((d.rc_switches >> 2) & 3) === 2 },
         { label: "pitch 摇杆回中", ok: Math.abs(d.rc_right_y) <= 0.05 },
-        { label: "已上膛锁止", ok: d.latch_state === 1 },
+        { label: "已退膛且已放开", ok: d.latch_state === 2 },
         { label: "pitch 已回零", ok: (d.homed_mask & 4) !== 0 },
         { label: "无故障/无急停/非比赛占用", ok: d.fault === 0 && (d.safety_flags & 6) === 0 },
         { label: "流程空闲", ok: (d.safety_flags & 32) === 0 },
@@ -1470,12 +1600,23 @@
 
     function tensionDirectForceValue() {
       const raw = document.getElementById("tensionDirectForce").value.trim();
-      return raw === "" ? NaN : Number(raw);
+      if (raw === "") return NaN;
+      const v = Number(raw);
+      return Number.isFinite(v) ? Math.max(0, Math.min(230, v)) : NaN;
     }
 
     function tensionCandidateTarget() {
-      return tensionMode === "distance" ? tensionTargetForDistance(tensionDistanceValue()) :
+      return tensionMode === "distance" ? tensionForceForDistance(tensionDistanceValue()) :
         tensionDirectForceValue();
+    }
+
+    function tensionPitchPreview() {
+      const force = tensionCandidateTarget();
+      if (!Number.isFinite(force)) return null;
+      const baseMm = tensionPitchForForce(force);
+      const biasMm = tensionR2r.bias_mm;
+      const cmdMm = clampTensionPitchCmd(baseMm + biasMm);
+      return { force, baseMm, biasMm, cmdMm };
     }
 
     function setTensionMode(mode) {
@@ -1501,19 +1642,33 @@
 
     function updateTensionTargetPreview() {
       const dist = tensionDistanceValue();
-      const target = tensionCandidateTarget();
+      const preview = tensionPitchPreview();
       const mapped = document.getElementById("tensionMappedInfo");
-      if (tensionMode === "distance") {
-        mapped.textContent = `距离 ${dist.toFixed(1)} m → 目标 ${target.toFixed(1)} N` +
-          `（${isTensionExtrapolated(dist) ? "外推（未实测）" : "分段线性插值"}）`;
-      } else {
-        mapped.textContent = `直输目标拉力 ${Number.isFinite(target) ? target.toFixed(1) : "—"} N`;
+      const estEl = document.getElementById("tensionPitchEst");
+      const hintEl = document.getElementById("tensionUnreachableHint");
+      if (!preview) {
+        mapped.textContent = "直输目标拉力为空/无效，无法换算 pitch";
+        estEl.textContent = "基础 pitch —";
+        hintEl.style.display = "none";
+        return null;
       }
-      const est = Number.isFinite(target) ? 89.6 - (target - 164.8) / 0.33 : NaN;
-      document.getElementById("tensionPitchEst").textContent =
-        Number.isFinite(est) ? `预计 pitch ≈ ${est.toFixed(1)} mm（按 16.2 m 点粗估）` : "预计 pitch —";
-      document.getElementById("tensionUnreachableHint").style.display =
-        Number.isFinite(est) && est > 95 ? "" : "none";
+      const { force, baseMm, biasMm, cmdMm } = preview;
+      const biasText = `${biasMm >= 0 ? "+" : ""}${biasMm.toFixed(1)} mm`;
+      const targetDesc = tensionMode === "distance"
+        ? `距离 ${dist.toFixed(1)} m（${isTensionExtrapolated(dist) ? "外推（未实测）" : "分段线性插值"}）→ 目标力 ${force.toFixed(1)} N`
+        : `直输目标力 ${force.toFixed(1)} N`;
+      mapped.textContent = `${targetDesc} → 基础 ${baseMm.toFixed(1)} mm + R2R偏置 ${biasText} = 下发 48=${cmdMm.toFixed(1)} mm`;
+      estEl.textContent = `基础 pitch ≈ ${baseMm.toFixed(1)} mm（有效 pitch 点 force 插值，超界按 -3.0 mm/N 外推）`;
+      if (cmdMm > TENSION_PITCH_SOFT_MAX_MM) {
+        hintEl.textContent = `目标 pitch ${cmdMm.toFixed(1)} mm 超出 +95 mm 上软限位（15 m 预计触限），固件将夹到 +95 mm 并报「预紧触限」`;
+        hintEl.style.display = "";
+      } else if (cmdMm < TENSION_PITCH_SOFT_MIN_MM) {
+        hintEl.textContent = `目标 pitch ${cmdMm.toFixed(1)} mm 低于 -75 mm 下软限位，固件将夹到 -75 mm 并报「预紧触限」`;
+        hintEl.style.display = "";
+      } else {
+        hintEl.style.display = "none";
+      }
+      return preview;
     }
 
     function renderTensionMap() {
@@ -1575,43 +1730,244 @@
       updateTensionTargetPreview();
     }
 
+    function r2rBiasText(value) {
+      return `${value >= 0 ? "+" : ""}${value.toFixed(1)} mm`;
+    }
+
+    function updateTensionR2rDisplay() {
+      const biasEl = document.getElementById("r2rBiasValue");
+      if (biasEl) biasEl.textContent = r2rBiasText(tensionR2r.bias_mm);
+      const statusEl = document.getElementById("r2rStatus");
+      if (statusEl) {
+        let text = DEFAULT_TENSION_R2R_STATUS;
+        if (tensionR2rLastResult) text = tensionR2rLastResult.text;
+        if (tensionR2rPendingSuggestion !== null) {
+          text += `\n建议 R2R 偏置 ${r2rBiasText(tensionR2rPendingSuggestion)}（自动更新关闭，点击「采纳修正」）`;
+        }
+        statusEl.textContent = text;
+      }
+      const pill = document.getElementById("r2rStatePill");
+      if (pill) {
+        if (tensionR2rCycleActive && !tensionR2rCycleSampled) {
+          pill.textContent = "采样中";
+          pill.className = "pill accent";
+        } else if (tensionR2rLastResult) {
+          pill.textContent = tensionR2rLastResult.passed ? "校验通过" : "建议复调";
+          pill.className = "pill " + (tensionR2rLastResult.passed ? "ok" : "warn");
+        } else {
+          pill.textContent = "待采样";
+          pill.className = "pill";
+        }
+      }
+      const adoptBtn = document.getElementById("r2rAdoptBtn");
+      if (adoptBtn) adoptBtn.disabled = tensionR2rPendingSuggestion === null;
+    }
+
+    function onR2rComplianceChange() {
+      const v = Number(document.getElementById("r2rCompliance").value);
+      if (Number.isFinite(v) && v > 0) {
+        tensionR2r.compliance = clampNumber(v, 0.5, 10);
+        saveTensionR2r();
+        updateTensionR2rDisplay();
+      }
+    }
+
+    function onR2rAutoChange() {
+      tensionR2r.auto = !!document.getElementById("r2rAuto").checked;
+      saveTensionR2r();
+      if (tensionR2r.auto && tensionR2rPendingSuggestion !== null) {
+        const target = tensionR2rPendingSuggestion;
+        tensionR2r.bias_mm = clampNumber(target, -R2R_BIAS_LIMIT_MM, R2R_BIAS_LIMIT_MM);
+        tensionR2rPendingSuggestion = null;
+        saveTensionR2r();
+        log(`R2R 自动更新已开启：采纳建议偏置 ${r2rBiasText(tensionR2r.bias_mm)}`, "ok");
+        updateTensionTargetPreview();
+      }
+      updateTensionR2rDisplay();
+    }
+
+    function adoptR2rSuggestion() {
+      if (tensionR2rPendingSuggestion === null) return;
+      tensionR2r.bias_mm = clampNumber(tensionR2rPendingSuggestion, -R2R_BIAS_LIMIT_MM, R2R_BIAS_LIMIT_MM);
+      tensionR2rPendingSuggestion = null;
+      tensionR2rLastResult = {
+        passed: false,
+        text: `已采纳 R2R 偏置 ${r2rBiasText(tensionR2r.bias_mm)}；本发要重调请手动退膛后再点应用，否则下一发自动补偿`,
+      };
+      saveTensionR2r();
+      log(`R2R 采纳修正：偏置更新为 ${r2rBiasText(tensionR2r.bias_mm)}`, "ok");
+      updateTensionTargetPreview();
+      updateTensionR2rDisplay();
+    }
+
+    function resetR2rBias() {
+      tensionR2r.bias_mm = 0;
+      tensionR2rPendingSuggestion = null;
+      tensionR2rLastResult = null;
+      saveTensionR2r();
+      log("R2R 偏置已清零", "warn");
+      updateTensionTargetPreview();
+      updateTensionR2rDisplay();
+    }
+
+    function resetTensionR2rCycle() {
+      tensionR2rCycleActive = false;
+      tensionR2rCycleSampled = false;
+      tensionR2rStableStart = null;
+      tensionR2rFrames = [];
+      tensionR2rLastResult = null;
+    }
+
+    function finishTensionR2rSample(d, frames) {
+      tensionR2rCycleSampled = true;
+      tensionR2rFrames = [];
+      const forceMean = frames.reduce((s, f) => s + f.force, 0) / frames.length;
+      const pitchFromFrames = frames.reduce((s, f) => s + f.pitch_mm, 0) / frames.length;
+      const pitchMm = Number.isFinite(d.pitch_pos) ? d.pitch_pos * 1000.0 : pitchFromFrames;
+      const matched = lastAppliedTargetN > 0 && Number.isFinite(lastAppliedPitchMm) &&
+        Math.abs(pitchMm - lastAppliedPitchMm) <= R2R_PITCH_MATCH_MM;
+      if (!matched) {
+        tensionR2rLastResult = {
+          passed: false,
+          text: `上膛实测力 ${forceMean.toFixed(1)} N（pitch ${pitchMm.toFixed(1)} mm），上次应用目标缺失或 pitch 偏离 >${R2R_PITCH_MATCH_MM.toFixed(1)} mm，未更新 R2R 偏置`,
+        };
+        updateTensionR2rDisplay();
+        return;
+      }
+      const target = lastAppliedTargetN;
+      const err = target - forceMean;
+      const diffText = `${err >= 0 ? "+" : ""}${err.toFixed(1)} N`;
+      if (Math.abs(err) <= R2R_DEADBAND_N) {
+        tensionR2rLastResult = {
+          passed: true,
+          text: `上膛校验通过：实测 ${forceMean.toFixed(1)} N（目标 ${target.toFixed(1)} N，差 ${diffText}）`,
+        };
+        log(`R2R 上膛校验通过：实测 ${forceMean.toFixed(1)} N / 目标 ${target.toFixed(1)} N`, "ok");
+        updateTensionR2rDisplay();
+        return;
+      }
+      const delta = clampNumber(-R2R_DAMPING * err * tensionR2r.compliance,
+        -R2R_STEP_LIMIT_MM, R2R_STEP_LIMIT_MM);
+      const newBias = clampNumber(tensionR2r.bias_mm + delta,
+        -R2R_BIAS_LIMIT_MM, R2R_BIAS_LIMIT_MM);
+      if (tensionR2r.auto) {
+        tensionR2r.bias_mm = newBias;
+        tensionR2rPendingSuggestion = null;
+        saveTensionR2r();
+        tensionR2rLastResult = {
+          passed: false,
+          text: `实测 ${forceMean.toFixed(1)} N（差 ${diffText}），R2R 偏置已更新为 ${r2rBiasText(newBias)}；本发要重调请手动退膛后再点应用，否则下一发自动补偿`,
+        };
+        log(`R2R 自动更新：实测 ${forceMean.toFixed(1)} N / 目标 ${target.toFixed(1)} N，偏置 → ${r2rBiasText(newBias)}`, "warn");
+        updateTensionTargetPreview();
+      } else {
+        tensionR2rPendingSuggestion = newBias;
+        tensionR2rLastResult = {
+          passed: false,
+          text: `实测 ${forceMean.toFixed(1)} N（差 ${diffText}）`,
+        };
+        log(`R2R 建议：实测 ${forceMean.toFixed(1)} N / 目标 ${target.toFixed(1)} N，建议偏置 ${r2rBiasText(newBias)}（未自动应用）`, "warn");
+      }
+      updateTensionR2rDisplay();
+    }
+
+    function updateTensionR2r(d) {
+      if (!d) return;
+      if (d.latch_state === 2 || d.latch_state !== 1) {
+        if (tensionR2rCycleActive || tensionR2rLastResult) resetTensionR2rCycle();
+        return;
+      }
+      if (!tensionR2rCycleActive) {
+        tensionR2rCycleActive = true;
+        tensionR2rCycleSampled = false;
+        tensionR2rStableStart = null;
+        tensionR2rFrames = [];
+        tensionR2rLastResult = null;
+      }
+      const stableOk = (d.safety_flags & 32) === 0 && (d.safety_flags & 1) === 0 &&
+        d.fault === 0;
+      if (!stableOk) {
+        tensionR2rStableStart = null;
+        tensionR2rFrames = [];
+        return;
+      }
+      if (tensionR2rCycleSampled) return;
+      const now = Date.now();
+      if (tensionR2rStableStart === null) {
+        tensionR2rStableStart = now;
+        tensionR2rFrames = [];
+        return;
+      }
+      if (now - tensionR2rStableStart < R2R_SAMPLE_DELAY_MS) return;
+      if (!(d.rs485_l_force_n > R2R_MIN_STATION_FORCE_N &&
+            d.rs485_r_force_n > R2R_MIN_STATION_FORCE_N)) {
+        tensionR2rFrames = [];
+        return;
+      }
+      tensionR2rFrames.push({
+        force: 0.5 * (d.rs485_l_force_n + d.rs485_r_force_n),
+        pitch_mm: d.pitch_pos * 1000.0,
+      });
+      if (tensionR2rFrames.length >= R2R_SAMPLE_FRAMES) {
+        finishTensionR2rSample(d, tensionR2rFrames.slice());
+      }
+    }
+
     function applyTensionTarget() {
       const gate = computeTensionGate(lastFastTelemetry);
       if (!gate.all) {
-        log(`拉力门控未满足，未下发：${gate.reasons.join("、")}`, "warn");
+        log(`预紧门控未满足，未下发：${gate.reasons.join("、")}`, "warn");
         return;
       }
-      const value = tensionCandidateTarget();
-      if (!Number.isFinite(value)) {
-        log("拉力目标无效，未下发", "err");
+      const preview = tensionPitchPreview();
+      if (!preview || !Number.isFinite(preview.cmdMm)) {
+        log("目标 pitch 无效，未下发", "err");
         return;
       }
-      const target = Math.max(0, Math.min(230, value));
-      send({ action: "param_set", param_id: 48, value: target });
+      const pitchCmdMm = preview.cmdMm;
+      lastAppliedTargetN = preview.force;
+      lastAppliedPitchMm = pitchCmdMm;
+      tensionAppliedPitchMm = pitchCmdMm;
+      tensionR2rPendingSuggestion = null;
+      resetTensionR2rCycle();
+      send({ action: "param_set", param_id: 48, value: pitchCmdMm });
       const source = tensionMode === "distance" ? `${tensionDistanceValue().toFixed(1)} m` : "直输";
-      log(`拉力控制：应用目标 ParamId 48 = ${target.toFixed(1)} N（${source}）`, "ok");
+      log(`拉力控制：应用 ${source} → ${preview.force.toFixed(1)} N，基础 ${preview.baseMm.toFixed(1)} + R2R ${preview.biasMm.toFixed(1)} = ParamId 48 = ${pitchCmdMm.toFixed(1)} mm`, "ok");
+      updateTensionTargetPreview();
+      updateTensionUI(lastFastTelemetry);
     }
 
     function stopTensionLoop() {
-      send({ action: "param_set", param_id: 48, value: 0 });
-      log("拉力控制：停止闭环 ParamId 48 = 0", "warn");
+      tensionAppliedPitchMm = TENSION_STOP_MM;
+      lastAppliedTargetN = 0;
+      lastAppliedPitchMm = NaN;
+      resetTensionR2rCycle();
+      send({ action: "param_set", param_id: 48, value: TENSION_STOP_MM });
+      log("拉力控制：停止预紧定位 ParamId 48 = -100 mm", "warn");
+      updateTensionTargetPreview();
+      updateTensionUI(lastFastTelemetry);
     }
 
-    function tensionStateBadge(d, gate, target, tolerance) {
-      if (!d || target <= 0 || !gate.all) return { text: "未启用", cls: "" };
-      if (d.rs485_l_raw === 0 && d.rs485_r_raw === 0 &&
-          Math.abs(d.rs485_l_force_n - 10.3) < 0.06 && Math.abs(d.rs485_r_force_n - 8.2) < 0.06) {
-        return { text: "测力失效", cls: "danger" };
+    function tensionStateBadge(d) {
+      if (!d) return { text: "未启用", cls: "" };
+      const targetMm = tensionCurrentTarget();
+      if (!(targetMm > TENSION_STOP_THRESHOLD_MM)) return { text: "未启用", cls: "" };
+      if (d.latch_state === 1) {
+        if (tensionR2rLastResult) {
+          return tensionR2rLastResult.passed
+            ? { text: "已上膛·校验通过", cls: "ok" }
+            : { text: "已上膛·建议复调", cls: "warn" };
+        }
+        return { text: "已到位（待上膛校验）", cls: "accent" };
       }
-      const mean = 0.5 * (d.rs485_l_force_n + d.rs485_r_force_n);
-      if (Math.abs(target - mean) <= tolerance) return { text: "已到位", cls: "ok" };
-      if (d.pitch_pos >= 0.095 - 0.0005 || d.pitch_pos <= -0.075 + 0.0005) {
+      const moving = Math.abs(d.pitch_pos - d.pitch_target) > 0.0005 ||
+        Math.abs(d.pitch_vel) > 0.002;
+      if (moving) return { text: "空载定位中", cls: "accent" };
+      if (d.pitch_pos >= TENSION_PITCH_SOFT_MAX_MM / 1000 - 0.0005 ||
+          d.pitch_pos <= TENSION_PITCH_SOFT_MIN_MM / 1000 + 0.0005) {
         return { text: "触及软限位", cls: "warn" };
       }
-      if (Math.abs(d.pitch_pos - d.pitch_target) > 0.0005 || Math.abs(d.pitch_vel) > 0.002) {
-        return { text: "连续调节中", cls: "accent" };
-      }
-      return { text: "终点确认中", cls: "accent" };
+      return { text: "已到位（待上膛校验）", cls: "ok" };
     }
 
     function updateTensionUI(d) {
@@ -1634,25 +1990,30 @@
       }
       const reasons = document.getElementById("tensionGateReasons");
       if (!d) {
-        reasons.textContent = "等待实时遥测；门控满足前无法应用目标拉力。";
+        reasons.textContent = "等待实时遥测；门控满足前无法应用目标 pitch。";
         reasons.className = "tension-gate-reasons";
       } else if (gate.all) {
-        reasons.textContent = "门控全部满足：「应用目标」将下发 ParamId 48。";
+        reasons.textContent = "门控全部满足：「应用目标」将写 ParamId 48（目标 pitch mm）。";
         reasons.className = "tension-gate-reasons ok";
       } else {
         reasons.textContent = `门控未满足：${gate.reasons.join("、")}（「应用目标」已灰置）`;
         reasons.className = "tension-gate-reasons fail";
       }
       document.getElementById("tensionApplyBtn").disabled = !gate.all;
+      updateTensionR2rDisplay();
 
-      const target = tensionCurrentTarget();
-      const tolerance = params[49] ? Number(params[49].current_val) : 1.5;
-      const gain = params[50] ? Number(params[50].current_val) : 0.0025;
+      const targetForce = lastAppliedTargetN > 0 ? lastAppliedTargetN : NaN;
+      const bias = tensionR2r.bias_mm;
+      const biasText = r2rBiasText(bias);
+      const targetMm = tensionCurrentTarget();
+      const targetMmText = targetMm > TENSION_STOP_THRESHOLD_MM ?
+        `${targetMm.toFixed(1)} mm` : "停止";
       const setText = (id, text) => { document.getElementById(id).textContent = text; };
       if (!d) {
         setText("tvTenFL", "-"); setText("tvTenFR", "-"); setText("tvTenMean", "-");
         setText("tvTenTarget", "-"); setText("tvTenErr", "-"); setText("tvTenPiPos", "-");
-        setText("tvTenPiTgt", "-"); setText("tvTenParams", "-");
+        setText("tvTenPiTgt", "-");
+        setText("tvTenParams", `±${TENSION_TOLERANCE_N.toFixed(1)} N / 48=${targetMmText} / R2R ${biasText}`);
         const badge = document.getElementById("tensionStateBadge");
         badge.textContent = "未启用";
         badge.className = "pill";
@@ -1661,16 +2022,17 @@
       const fl = d.rs485_l_force_n;
       const fr = d.rs485_r_force_n;
       const mean = 0.5 * (fl + fr);
-      const err = target - mean;
+      const hasTarget = Number.isFinite(targetForce);
+      const err = hasTarget ? targetForce - mean : NaN;
       setText("tvTenFL", `${fl.toFixed(1)} N`);
       setText("tvTenFR", `${fr.toFixed(1)} N`);
       setText("tvTenMean", `${mean.toFixed(1)} N`);
-      setText("tvTenTarget", target > 0 ? `${target.toFixed(1)} N` : "0.0 N（未启用）");
-      setText("tvTenErr", target > 0 ? `${err >= 0 ? "+" : ""}${err.toFixed(1)} N` : "-");
+      setText("tvTenTarget", hasTarget ? `${targetForce.toFixed(1)} N` : "—");
+      setText("tvTenErr", hasTarget ? `${err >= 0 ? "+" : ""}${err.toFixed(1)} N` : "-");
       setText("tvTenPiPos", `${(d.pitch_pos * 1000).toFixed(1)} mm`);
       setText("tvTenPiTgt", `${(d.pitch_target * 1000).toFixed(1)} mm`);
-      setText("tvTenParams", `±${tolerance.toFixed(1)} N / ${gain.toFixed(4)} m/N`);
-      const state = tensionStateBadge(d, gate, target, tolerance);
+      setText("tvTenParams", `±${TENSION_TOLERANCE_N.toFixed(1)} N / 48=${targetMmText} / R2R ${biasText}`);
+      const state = tensionStateBadge(d);
       const badge = document.getElementById("tensionStateBadge");
       badge.textContent = state.text;
       badge.className = "pill" + (state.cls ? ` ${state.cls}` : "");
@@ -1708,8 +2070,11 @@
       navigator.clipboard.writeText(text).then(() => log("已复制拉力采数 CSV", "ok"));
     }
 
+    document.getElementById("r2rAuto").checked = !!tensionR2r.auto;
+    document.getElementById("r2rCompliance").value = Number(tensionR2r.compliance).toFixed(1);
     renderTensionMap();
     updateTensionTargetPreview();
+    updateTensionR2rDisplay();
     updateTensionUI(lastFastTelemetry);
 
     let actuatorTelemetry = null;

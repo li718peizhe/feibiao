@@ -50,12 +50,10 @@ enum class ParamId : std::uint16_t {
     ArmSpeed = 35,
     ServoSpeed = 36,
 
-    // 37..44 保留给 5l；5m 使用 45..46；47 预留给 5p；5q 使用 48..50。
+    // 37..44 保留给 5l；5m 使用 45..46；47 预留给 5p；48 用于 5s（5q/5r 的 49/50 已移除）。
     VisionYawGain = 45,
     VisionAimTolerance = 46,
-    TensionTargetN = 48,
-    TensionAimToleranceN = 49,
-    TensionPitchGain = 50,
+    TensionPitchTargetMm = 48,
 };
 
 struct ParamDesc {
@@ -81,9 +79,7 @@ struct RuntimeParams {
     double servo_speed = kServoSpeed;
     double vision_yaw_gain = kVisionYawGain;
     double vision_aim_tolerance = kVisionAimTolerance;
-    double tension_target_n = 0;
-    double tension_aim_tolerance_n = 1.5;
-    double tension_pitch_gain = 0.0025;
+    double tension_pitch_target_mm = kTensionPitchDisableMm;
 };
 
 struct ParamWriteGate {

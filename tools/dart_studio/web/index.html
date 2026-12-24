@@ -81,40 +81,6 @@
     <!-- 主工作区：左（3D 孪生 + 2x2 波形） / 右（调参 / 遥测 / 日志） -->
     <div class="workspace">
       <div class="left-pane" id="leftPane">
-        <!-- BIAO 海康相机实时画面（ROS /camera/debug_image） -->
-        <section class="panel vision-panel">
-          <div class="panel-bar">
-            <div class="panel-bar-title">
-              <span>相机画面</span>
-              <span class="panel-bar-sub">BIAO · /camera/debug_image</span>
-            </div>
-            <div class="panel-bar-actions">
-              <span class="pill" id="visSrcPill">ROS 等待中</span>
-              <span class="pill mono" id="visFpsPill">— fps</span>
-              <span class="pill mono" id="visAgePill">— ms</span>
-              <button class="sm ghost" id="btnVisionFreeze" onclick="visionView.toggleFreeze()">冻结</button>
-              <button class="sm ghost" onclick="visionView.reconnect()">重连</button>
-              <button class="icon-btn ghost" title="放大/还原" onclick="toggleVisionMax()">⤢</button>
-            </div>
-          </div>
-
-          <div class="vision-viewport" id="visionViewport">
-            <img id="visionStream" alt="BIAO Camera Stream" />
-            <div class="vision-placeholder" id="visionPlaceholder">
-              <strong>等待 BIAO 视觉节点画面</strong>
-              <span>请确认视觉节点在运行并发布 /camera/debug_image（无显示模式即可，ROS 不依赖 DISPLAY）</span>
-            </div>
-
-            <div class="vision-hud">
-              <span class="vision-hud-chip" id="visTxState">STATE —</span>
-              <span class="vision-hud-chip" id="visChipYaw">YAW —</span>
-              <span class="vision-hud-chip" id="visChipDir">DIR —</span>
-              <span class="vision-hud-chip" id="visChipDet">DET —</span>
-              <span class="vision-hud-chip" id="visChipCoords">XYZ —</span>
-            </div>
-          </div>
-        </section>
-
         <!-- 嵌入式 MuJoCo 3D 孪生视口 -->
         <section class="panel twin-panel">
           <div class="twin-viewport">
@@ -233,6 +199,9 @@
             <button class="tab-btn" data-tab="rs485" onclick="switchRightTab('rs485')">
               RS485配置
             </button>
+            <button class="tab-btn" data-tab="tension" onclick="switchRightTab('tension')">
+              拉力控制
+            </button>
             <button class="tab-btn" data-tab="log" onclick="switchRightTab('log')">
               事件日志 <span class="tab-count" id="logCount">0</span>
             </button>
@@ -315,20 +284,6 @@
                   <div class="telem-kv"><span class="telem-k">ok / invalid / crc_err</span><span class="telem-v" id="tvVisStat">-</span></div>
                 </div>
               </div>
-
-              <div class="telem-card" id="biaoCard">
-                <div class="telem-card-head">BIAO ROS 视觉源（sidecar）</div>
-                <div class="telem-kv-grid">
-                  <div class="telem-kv"><span class="telem-k">ROS 连接</span><span class="telem-v" id="tvBiaoConn">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">画面延迟</span><span class="telem-v" id="tvBiaoFrameAge">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">tx state</span><span class="telem-v" id="tvBiaoState">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">目标 yaw</span><span class="telem-v" id="tvBiaoYaw">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">tx 更新延迟</span><span class="telem-v" id="tvBiaoYawAge">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">检测</span><span class="telem-v" id="tvBiaoDet">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">坐标 x / y / z</span><span class="telem-v" id="tvBiaoCoords">-</span></div>
-                  <div class="telem-kv"><span class="telem-k">话题计数</span><span class="telem-v" id="tvBiaoTopics">-</span></div>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -405,6 +360,96 @@
             </div>
           </div>
 
+          <!-- Tab: 拉力控制（任务 5q） -->
+          <div class="tab-content" id="tabTension">
+            <div class="telem-scroll">
+              <div class="telem-card">
+                <div class="telem-card-head">门控状态（全部满足才能应用目标）</div>
+                <div class="tension-gate-chips" id="tensionGateChips"></div>
+                <div class="tension-gate-reasons" id="tensionGateReasons">等待实时遥测…</div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head">目标拉力下发</div>
+                <div class="tension-body">
+                  <div class="seg-group tension-mode-group">
+                    <button class="seg-btn active" id="tensionModeDistanceBtn" onclick="setTensionMode('distance')">距离滑条 15.0–25.0 m</button>
+                    <button class="seg-btn" id="tensionModeForceBtn" onclick="setTensionMode('force')">直输目标拉力 (N)</button>
+                  </div>
+                  <div id="tensionDistancePanel">
+                    <div class="tension-slider-row">
+                      <input type="range" id="tensionDistRange" min="15" max="25" step="0.1" value="21.4" oninput="onTensionDistRange()" />
+                      <input type="number" id="tensionDistNum" min="15" max="25" step="0.1" value="21.4" oninput="onTensionDistNum()" />
+                      <span class="tension-unit">m</span>
+                    </div>
+                    <div class="tension-mapped" id="tensionMappedInfo">—</div>
+                    <div class="tension-yellow-hint" id="tensionMapHint">3 点混合口径占位曲线（16.2 m 为 1.4 m 靶心，21.4/22.39 m 为地面落点），待今晚补采修正</div>
+                  </div>
+                  <div id="tensionForcePanel" style="display:none">
+                    <div class="tension-slider-row">
+                      <input type="number" id="tensionDirectForce" min="0" max="230" step="0.1" value="179.5" oninput="updateTensionTargetPreview()" />
+                      <span class="tension-unit">N（0–230，直接写 ParamId 48）</span>
+                    </div>
+                  </div>
+                  <div class="tension-actions">
+                    <button class="primary" id="tensionApplyBtn" onclick="applyTensionTarget()" disabled>应用目标</button>
+                    <button class="danger" id="tensionStopBtn" onclick="stopTensionLoop()">停止闭环（写 48=0）</button>
+                  </div>
+                  <div class="tension-mapped" id="tensionPitchEst">—</div>
+                  <div class="tension-orange-hint" id="tensionUnreachableHint" style="display:none">预计超出 +95 mm 上软限位，15 m 可能机械不可达，闭环将停在软限位、不报错</div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head" style="display:flex; justify-content:space-between; align-items:center;">
+                  <span>实时拉力与 pitch</span>
+                  <span class="pill" id="tensionStateBadge">未启用</span>
+                </div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">F_L 左侧力</span><span class="telem-v" id="tvTenFL">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">F_R 右侧力</span><span class="telem-v" id="tvTenFR">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">双端观测均值（非合力）</span><span class="telem-v" id="tvTenMean">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">目标拉力 (48)</span><span class="telem-v" id="tvTenTarget">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">偏差（目标−均值）</span><span class="telem-v" id="tvTenErr">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">pitch_pos</span><span class="telem-v" id="tvTenPiPos">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">pitch_target</span><span class="telem-v" id="tvTenPiTgt">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">容差 / 增益</span><span class="telem-v" id="tvTenParams">-</span></div>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head" style="display:flex; justify-content:space-between; align-items:center;">
+                  <span>距离—拉力映射表（占位，可编辑，存 localStorage）</span>
+                  <span>
+                    <button class="sm" onclick="addTensionMapPoint()">添加点</button>
+                    <button class="sm" onclick="resetTensionMap()">重置</button>
+                  </span>
+                </div>
+                <div class="tension-map-table-wrap">
+                  <table class="tension-map-table">
+                    <thead>
+                      <tr><th>距离 m</th><th>目标拉力 N</th><th>pitch≈mm</th><th>来源/备注</th><th></th></tr>
+                    </thead>
+                    <tbody id="tensionMapBody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="telem-card">
+                <div class="telem-card-head" style="display:flex; justify-content:space-between; align-items:center;">
+                  <span>采数辅助（CSV 行）</span>
+                  <span>
+                    <button class="sm" onclick="captureTensionRow()">记录当前点</button>
+                    <button class="sm" onclick="copyTensionCsv()">复制 CSV</button>
+                  </span>
+                </div>
+                <div class="tension-body">
+                  <textarea id="tensionCsv" class="tension-csv" readonly rows="5" placeholder="点击「记录当前点」抓取 时间, 距离输入, pitch_pos, F_L, F_R, 均值"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Tab 4: 事件与 ACK 日志 -->
           <div class="tab-content" id="tabLog">
             <div class="log-toolbar">
@@ -440,7 +485,6 @@
 
   <script src="/twin.js"></script>
   <script src="/scope.js"></script>
-  <script src="/vision.js"></script>
   <script src="/studio-socket.js"></script>
   <script>
     const params = {};
@@ -529,15 +573,13 @@
           title: "视觉 Yaw (°)", minSpan: 1.0, deadband: 0.2, decimals: 2,
           series: [
             { key: "vis_yaw_deg", color: "#38bdf8", label: "vis yaw", dir: 1 },
-            { key: "biao_yaw_deg", color: "#a78bfa", label: "BIAO", dir: 1 },
           ],
         },
         {
           canvasId: "cvsPitch", badgeId: "dirPitch", titleId: "title1", legendId: "leg1",
-          title: "视觉 t_offset (ms) / tx state", minSpan: 10.0, deadband: 1.0, decimals: 0,
+          title: "视觉 t_offset (ms)", minSpan: 10.0, deadband: 1.0, decimals: 0,
           series: [
             { key: "vis_t_offset_ms", color: "#34d399", label: "t_off", dir: 1 },
-            { key: "biao_tx_state", color: "#fbbf24", label: "tx", dir: 1 },
           ],
         },
         {
@@ -583,9 +625,6 @@
     const twin = new window.EmbeddedTwinController(send);
     twin.startStream();
 
-    const visionView = new window.VisionViewController();
-    visionView.startStream();
-
     const scope = new window.BidirectionalScope(SCOPE_PRESETS.pos);
 
     function switchConnTab(mode) {
@@ -604,6 +643,7 @@
       document.getElementById("tabParams").classList.toggle("active", tab === "params");
       document.getElementById("tabTelem").classList.toggle("active", tab === "telem");
       document.getElementById("tabRs485").classList.toggle("active", tab === "rs485");
+      document.getElementById("tabTension").classList.toggle("active", tab === "tension");
       document.getElementById("tabLog").classList.toggle("active", tab === "log");
       document.getElementById("tabActuators").classList.toggle("active", tab === "actuators");
     }
@@ -713,11 +753,10 @@
         document.getElementById("bStep").innerHTML = `Step <strong>${d.step_name} (${d.darts_remaining})</strong>`;
       } else if (d.type === "telemetry_vision") {
         onTelemetryVision(d);
-      } else if (d.type === "vision_biao") {
-        onVisionBiao(d);
       } else if (d.type === "param_info") {
         params[d.param_id] = d;
         scheduleParamRender();
+        if (d.param_id >= 48 && d.param_id <= 50) updateTensionUI(lastFastTelemetry);
       } else if (d.type === "param_ack") {
         const ok = d.status === 0 || d.status === 1;
         log(`PARAM_ACK #${d.param_id} = ${d.actual_value.toFixed(4)} [${d.status_name}]`, ok ? "ok" : "err");
@@ -725,6 +764,8 @@
           params[d.param_id].current_val = d.actual_value;
           updateParamRowInPlace(d.param_id);
         }
+        if (ok && d.param_id === 48) tensionAppliedTarget = d.actual_value;
+        if (ok && d.param_id >= 48 && d.param_id <= 50) updateTensionUI(lastFastTelemetry);
       } else if (d.type === "record") {
         recording = d.recording;
         const btn = document.getElementById("recBtn");
@@ -886,6 +927,7 @@
       lastFastTelemetry = d;
       twin.updateOverlay(d);
       scope.push(Object.assign({}, d, lastVisionSample));
+      updateTensionUI(d);
     }
 
     function resetVisionUI() {
@@ -896,7 +938,7 @@
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       set("tvVisState", "-"); set("tvVisYaw", "-"); set("tvVisDir", "-"); set("tvVisDist", "-");
       set("tvVisTs", "-"); set("tvVisToff", "-"); set("tvVisAge", "-"); set("tvVisStat", "-");
-      // 仅重置固件遥测侧；BIAO sidecar 由自己的消息驱动，不随 C 板断开而清空
+      updateTensionUI(null);
     }
 
     function onTelemetryVision(d) {
@@ -931,90 +973,6 @@
       if (lastFastTelemetry) {
         scope.push(Object.assign({}, lastFastTelemetry, lastVisionSample));
       }
-    }
-
-    // BIAO ROS sidecar：画面状态 + 0xA5 发送状态 + 目标 yaw
-    let lastBiaoVision = null;
-    function onVisionBiao(d) {
-      lastBiaoVision = d;
-      const yawDeg = (d.yaw_rad * 180) / Math.PI;
-      const set = (id, text, cls) => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.textContent = text;
-        if (cls !== undefined) el.className = cls;
-      };
-      const yawFresh = d.yaw_age_ms !== null && d.yaw_age_ms <= 1500;
-      const yawText = yawFresh ? `${yawDeg >= 0 ? "+" : ""}${yawDeg.toFixed(2)}°` : "—";
-      const detected = !!d.detected;
-      // 顶栏 + 相机面板状态灯
-      const pill = document.getElementById("bVision");
-      if (!d.connected) {
-        pill.textContent = "VIS ROS 未连接";
-        pill.className = "pill danger";
-      } else if (!detected) {
-        pill.textContent = "VIS 在线 · 无目标";
-        pill.className = "pill ok";
-      } else {
-        pill.textContent = `VIS 锁定 ${yawText}`;
-        pill.className = "pill " + (yawFresh ? "ok" : "warn");
-      }
-      const srcPill = document.getElementById("visSrcPill");
-      if (srcPill) {
-        srcPill.textContent = !d.connected ? "ROS 未连接" : d.frame_age_ms === null
-          ? "ROS 在线 · 无画面" : `ROS 在线 · ${d.frame_age_ms} ms`;
-        srcPill.className = "pill " + (!d.connected ? "danger" : d.frame_age_ms !== null && d.frame_age_ms < 500 ? "ok" : "warn");
-      }
-      set("visAgePill", d.frame_age_ms === null ? "— ms" : `${d.frame_age_ms} ms`);
-      if (d.error) set("visSrcPill", "ROS 错误");
-
-      // 相机 HUD
-      set("visTxState", d.tx_available ? `TX STATE ${d.tx_state}` : "TX 串口未启用");
-      set("visChipYaw", `YAW ${yawText}`);
-      set("visChipDir", `DIR ${yawFresh && d.has_target ? (d.direction_name || d.direction) : "—"}`);
-      set("visChipDet", `DET ${detected ? "✓" : "✗"}`);
-      const c = d.coords;
-      set("visChipCoords", c && c.length >= 3
-        ? `XYZ ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${c[2].toFixed(2)}` : "XYZ —");
-
-      // 遥测页 sidecar 卡片
-      set("tvBiaoConn", d.connected ? "已连接" : "未连接");
-      set("tvBiaoFrameAge", d.frame_age_ms === null ? "—" : `${d.frame_age_ms} ms`);
-      set("tvBiaoState", d.tx_available
-        ? `${d.tx_state}${d.tx_state === 1 ? " (有目标)" : " (无目标)"}`
-        : `串口未启用（检测=${detected ? 1 : 0}）`);
-      set("tvBiaoYaw", yawFresh ? `${d.yaw_rad.toFixed(4)} rad / ${yawDeg.toFixed(2)}°` : "— (无目标/过期)");
-      set("tvBiaoYawAge", d.yaw_age_ms === null ? "—" : `${d.yaw_age_ms} ms`);
-      set("tvBiaoDet", detected ? "检测到" : "未检测");
-      set("tvBiaoCoords", c && c.length >= 3
-        ? `${c[0].toFixed(3)} / ${c[1].toFixed(3)} / ${c[2].toFixed(3)}`
-        : d.coords ? d.coords.join(" / ") : "—");
-      const topics = d.topics || {};
-      set("tvBiaoTopics", Object.entries(topics).map(([k, v]) => `${k.split("/").pop()}:${v}`).join(" · ") || "—");
-      if (d.error) set("tvBiaoConn", `错误: ${d.error}`);
-
-      // 视觉 yaw 送入示波器（与固件 0x12 同轨）
-      if (yawFresh) {
-        const sample = {
-          vis_yaw_deg: yawDeg,
-          vis_t_offset_ms: d.t_offset_ms || 0,
-          vis_age_ms: d.age_ms === undefined ? 65535 : d.age_ms,
-          yaw_pos: lastFastTelemetry ? lastFastTelemetry.yaw_pos : 0,
-        };
-        lastVisionSample = sample;
-        lastVisionSample.biao_yaw_deg = yawDeg;
-        lastVisionSample.biao_tx_state = detected ? 1 : 0;
-        scope.push(Object.assign({}, lastFastTelemetry || {}, lastVisionSample));
-      }
-    }
-
-    function toggleVisionMax() {
-      const panel = document.querySelector(".vision-panel");
-      if (!panel) return;
-      const max = panel.classList.toggle("maximized");
-      document.getElementById("leftPane").classList.toggle("has-vision-max", max);
-      const btn = document.getElementById("btnVisionFreeze");
-      if (btn) btn.textContent = "冻结";
     }
 
     function submitParam(pid, newVal) {
@@ -1064,6 +1022,7 @@
 
     function classifyParamGroup(name) {
       const lower = name.toLowerCase();
+      if (lower.includes("tension")) return "Tension 拉力";
       if (lower.includes("slider")) return "Slider 滑块";
       if (lower.includes("pitch")) return "Pitch 俯仰";
       if (lower.includes("yaw")) return "Yaw 偏航";
@@ -1084,11 +1043,13 @@
 
     function clearParams() {
       Object.keys(params).forEach((k) => delete params[k]);
+      tensionAppliedTarget = 0;
       if (paramRenderTimer) {
         clearTimeout(paramRenderTimer);
         paramRenderTimer = null;
       }
       renderParams();
+      updateTensionUI(lastFastTelemetry);
     }
 
     function refreshParamList() {
@@ -1161,7 +1122,7 @@
         return;
       }
 
-      const groupOrder = ["Slider 滑块", "Pitch 俯仰", "Yaw 偏航", "Arm 摆臂", "Servo / 其他"];
+      const groupOrder = ["Slider 滑块", "Pitch 俯仰", "Yaw 偏航", "Arm 摆臂", "Tension 拉力", "Servo / 其他"];
       const grouped = new Map();
       groupOrder.forEach((g) => grouped.set(g, []));
       filtered.forEach((p) => {
@@ -1253,6 +1214,354 @@
         box.appendChild(grp);
       });
     }
+    // ==== 拉力控制（任务 5q）：占位映射表 + 门控 + 实时拉力卡 + 采数辅助 ====
+    const TENSION_MAP_KEY = "dartstudio.tensionMap.v1";
+    const DEFAULT_TENSION_MAP = [
+      { distance: 16.2, force: 164.8, pitch_mm: 89.6, note: "1.4m 靶心实测" },
+      { distance: 21.4, force: 179.5, pitch_mm: 50.5, note: "地面实测" },
+      { distance: 22.39, force: 185.5, pitch_mm: 27.7, note: "地面实测" },
+    ];
+    const TENSION_SLOPE_BELOW = 2.83;
+    const TENSION_SLOPE_ABOVE = 3.35;
+    const TENSION_MAP_MAX_N = 220;
+    let tensionMode = "distance";
+    let tensionMap = loadTensionMap();
+    let tensionAppliedTarget = 0;
+    let tensionCsvRows = [];
+
+    function escapeHtmlAttr(value) {
+      return String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function loadTensionMap() {
+      try {
+        const raw = window.localStorage.getItem(TENSION_MAP_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length) {
+            return parsed.filter((p) => p && Number.isFinite(Number(p.distance)) &&
+                Number.isFinite(Number(p.force)))
+              .map((p) => ({
+                distance: Number(p.distance),
+                force: Number(p.force),
+                pitch_mm: Number.isFinite(Number(p.pitch_mm)) && p.pitch_mm !== null ? Number(p.pitch_mm) : null,
+                note: typeof p.note === "string" ? p.note : "",
+              }));
+          }
+        }
+      } catch (e) { /* 存储不可读时回退内置占位表 */ }
+      return DEFAULT_TENSION_MAP.map((p) => ({ ...p }));
+    }
+
+    function saveTensionMap() {
+      try {
+        window.localStorage.setItem(TENSION_MAP_KEY, JSON.stringify(tensionMap));
+      } catch (e) { /* 存储不可用时仅保留内存映射表 */ }
+    }
+
+    function tensionSortedPoints() {
+      return tensionMap
+        .filter((p) => Number.isFinite(Number(p.distance)) && Number.isFinite(Number(p.force)))
+        .map((p) => ({ distance: Number(p.distance), force: Number(p.force) }))
+        .sort((a, b) => a.distance - b.distance);
+    }
+
+    function clampTensionForce(value) {
+      return Math.max(0, Math.min(TENSION_MAP_MAX_N, value));
+    }
+
+    function tensionTargetForDistance(distance) {
+      const pts = tensionSortedPoints();
+      if (!pts.length) return 164.8;
+      if (distance <= pts[0].distance) {
+        return clampTensionForce(pts[0].force + (distance - pts[0].distance) * TENSION_SLOPE_BELOW);
+      }
+      const last = pts[pts.length - 1];
+      if (distance >= last.distance) {
+        return clampTensionForce(last.force + (distance - last.distance) * TENSION_SLOPE_ABOVE);
+      }
+      for (let i = 0; i < pts.length - 1; ++i) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        if (distance >= a.distance && distance <= b.distance) {
+          if (b.distance === a.distance) return clampTensionForce(b.force);
+          return clampTensionForce(a.force + (b.force - a.force) * (distance - a.distance) / (b.distance - a.distance));
+        }
+      }
+      return clampTensionForce(last.force);
+    }
+
+    function isTensionExtrapolated(distance) {
+      const pts = tensionSortedPoints();
+      if (!pts.length) return false;
+      return distance < pts[0].distance - 1e-9 || distance > pts[pts.length - 1].distance + 1e-9;
+    }
+
+    function tensionCurrentTarget() {
+      const v = params[48] ? Number(params[48].current_val) : Number(tensionAppliedTarget);
+      return Number.isFinite(v) ? v : 0;
+    }
+
+    function computeTensionGate(d) {
+      if (!d) return { items: [], all: false, reasons: ["无遥测数据"] };
+      const items = [
+        { label: "手动模式", ok: d.mode === 1 },
+        { label: "无故障", ok: d.fault === 0 },
+        { label: "已退膛且已放开", ok: d.latch_state === 2 },
+        { label: "pitch 已回零", ok: (d.homed_mask & 4) !== 0 },
+        { label: "流程空闲", ok: (d.safety_flags & 32) === 0 },
+        { label: "滑块未托持", ok: (d.safety_flags & 1) === 0 },
+        { label: "遥控在线", ok: d.fault !== 1 },
+      ];
+      const reasons = items.filter((item) => !item.ok).map((item) => item.label);
+      return { items, all: reasons.length === 0, reasons };
+    }
+
+    function tensionDistanceValue() {
+      const raw = Number(document.getElementById("tensionDistNum").value);
+      return Math.max(15, Math.min(25, Number.isFinite(raw) ? raw : 21.4));
+    }
+
+    function tensionDirectForceValue() {
+      const raw = document.getElementById("tensionDirectForce").value.trim();
+      return raw === "" ? NaN : Number(raw);
+    }
+
+    function tensionCandidateTarget() {
+      return tensionMode === "distance" ? tensionTargetForDistance(tensionDistanceValue()) :
+        tensionDirectForceValue();
+    }
+
+    function setTensionMode(mode) {
+      tensionMode = mode;
+      document.getElementById("tensionModeDistanceBtn").classList.toggle("active", mode === "distance");
+      document.getElementById("tensionModeForceBtn").classList.toggle("active", mode === "force");
+      document.getElementById("tensionDistancePanel").style.display = mode === "distance" ? "" : "none";
+      document.getElementById("tensionForcePanel").style.display = mode === "force" ? "" : "none";
+      updateTensionTargetPreview();
+    }
+
+    function onTensionDistRange() {
+      const v = Number(document.getElementById("tensionDistRange").value);
+      document.getElementById("tensionDistNum").value = v.toFixed(1);
+      updateTensionTargetPreview();
+    }
+
+    function onTensionDistNum() {
+      const v = tensionDistanceValue();
+      document.getElementById("tensionDistRange").value = String(v);
+      updateTensionTargetPreview();
+    }
+
+    function updateTensionTargetPreview() {
+      const dist = tensionDistanceValue();
+      const target = tensionCandidateTarget();
+      const mapped = document.getElementById("tensionMappedInfo");
+      if (tensionMode === "distance") {
+        mapped.textContent = `距离 ${dist.toFixed(1)} m → 目标 ${target.toFixed(1)} N` +
+          `（${isTensionExtrapolated(dist) ? "外推（未实测）" : "分段线性插值"}）`;
+      } else {
+        mapped.textContent = `直输目标拉力 ${Number.isFinite(target) ? target.toFixed(1) : "—"} N`;
+      }
+      const est = Number.isFinite(target) ? 89.6 - (target - 164.8) / 0.33 : NaN;
+      document.getElementById("tensionPitchEst").textContent =
+        Number.isFinite(est) ? `预计 pitch ≈ ${est.toFixed(1)} mm（按 16.2 m 点粗估）` : "预计 pitch —";
+      document.getElementById("tensionUnreachableHint").style.display =
+        Number.isFinite(est) && est > 95 ? "" : "none";
+    }
+
+    function renderTensionMap() {
+      const body = document.getElementById("tensionMapBody");
+      body.innerHTML = "";
+      tensionMap.forEach((point, index) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><input type="number" step="0.01" value="${point.distance}" data-field="distance" /></td>
+          <td><input type="number" step="0.1" value="${point.force}" data-field="force" /></td>
+          <td><input type="number" step="0.1" value="${point.pitch_mm ?? ""}" data-field="pitch_mm" /></td>
+          <td><input type="text" value="${escapeHtmlAttr(point.note)}" data-field="note" /></td>
+          <td><button class="icon-btn ghost tension-del" title="删除该点">✕</button></td>`;
+        tr.querySelectorAll("input").forEach((input) => {
+          input.addEventListener("input", () => {
+            const field = input.getAttribute("data-field");
+            if (field === "note") {
+              point.note = input.value;
+            } else if (field === "pitch_mm") {
+              point.pitch_mm = input.value.trim() === "" ? null : Number(input.value);
+            } else {
+              const val = Number(input.value);
+              if (input.value.trim() !== "" && Number.isFinite(val)) point[field] = val;
+            }
+            saveTensionMap();
+            updateTensionTargetPreview();
+          });
+        });
+        tr.querySelector(".tension-del").onclick = () => {
+          tensionMap.splice(index, 1);
+          saveTensionMap();
+          renderTensionMap();
+          updateTensionTargetPreview();
+        };
+        body.appendChild(tr);
+      });
+    }
+
+    function addTensionMapPoint() {
+      const last = tensionMap.length ? tensionMap[tensionMap.length - 1] :
+        { distance: 21.4, force: 179.5 };
+      const lastDist = Number.isFinite(Number(last.distance)) ? Number(last.distance) : 21.4;
+      const lastForce = Number.isFinite(Number(last.force)) ? Number(last.force) : 179.5;
+      tensionMap.push({
+        distance: Number((lastDist + 1).toFixed(2)),
+        force: Number((lastForce + 3).toFixed(1)),
+        pitch_mm: null,
+        note: "新增",
+      });
+      saveTensionMap();
+      renderTensionMap();
+      updateTensionTargetPreview();
+    }
+
+    function resetTensionMap() {
+      tensionMap = DEFAULT_TENSION_MAP.map((p) => ({ ...p }));
+      saveTensionMap();
+      renderTensionMap();
+      updateTensionTargetPreview();
+    }
+
+    function applyTensionTarget() {
+      const value = tensionCandidateTarget();
+      if (!Number.isFinite(value)) {
+        log("拉力目标无效，未下发", "err");
+        return;
+      }
+      const target = Math.max(0, Math.min(230, value));
+      send({ action: "param_set", param_id: 48, value: target });
+      const source = tensionMode === "distance" ? `${tensionDistanceValue().toFixed(1)} m` : "直输";
+      log(`拉力控制：应用目标 ParamId 48 = ${target.toFixed(1)} N（${source}）`, "ok");
+    }
+
+    function stopTensionLoop() {
+      send({ action: "param_set", param_id: 48, value: 0 });
+      log("拉力控制：停止闭环 ParamId 48 = 0", "warn");
+    }
+
+    function tensionStateBadge(d, gate, target, tolerance) {
+      if (!d || target <= 0 || !gate.all) return { text: "未启用", cls: "" };
+      if (d.rs485_l_raw === 0 && d.rs485_r_raw === 0 &&
+          Math.abs(d.rs485_l_force_n - 10.3) < 0.06 && Math.abs(d.rs485_r_force_n - 8.2) < 0.06) {
+        return { text: "测力失效", cls: "danger" };
+      }
+      const mean = 0.5 * (d.rs485_l_force_n + d.rs485_r_force_n);
+      if (Math.abs(target - mean) <= tolerance) return { text: "已到位", cls: "ok" };
+      if (d.pitch_pos >= 0.095 - 0.0005 || d.pitch_pos <= -0.075 + 0.0005) {
+        return { text: "触及软限位", cls: "warn" };
+      }
+      if (Math.abs(d.pitch_pos - d.pitch_target) > 0.0005 || Math.abs(d.pitch_vel) > 0.002) {
+        return { text: "等待停稳", cls: "accent" };
+      }
+      return { text: "采样", cls: "accent" };
+    }
+
+    function updateTensionUI(d) {
+      const gate = computeTensionGate(d);
+      const chips = document.getElementById("tensionGateChips");
+      if (!chips) return;
+      chips.innerHTML = "";
+      if (!d) {
+        const chip = document.createElement("span");
+        chip.className = "tension-chip fail";
+        chip.textContent = "✗ 无遥测";
+        chips.appendChild(chip);
+      } else {
+        gate.items.forEach((item) => {
+          const chip = document.createElement("span");
+          chip.className = "tension-chip " + (item.ok ? "ok" : "fail");
+          chip.textContent = (item.ok ? "✓ " : "✗ ") + item.label;
+          chips.appendChild(chip);
+        });
+      }
+      const reasons = document.getElementById("tensionGateReasons");
+      if (!d) {
+        reasons.textContent = "等待实时遥测；门控满足前无法应用目标拉力。";
+        reasons.className = "tension-gate-reasons";
+      } else if (gate.all) {
+        reasons.textContent = "门控全部满足：「应用目标」将下发 ParamId 48。";
+        reasons.className = "tension-gate-reasons ok";
+      } else {
+        reasons.textContent = `门控未满足：${gate.reasons.join("、")}（「应用目标」已灰置）`;
+        reasons.className = "tension-gate-reasons fail";
+      }
+      document.getElementById("tensionApplyBtn").disabled = !gate.all;
+
+      const target = tensionCurrentTarget();
+      const tolerance = params[49] ? Number(params[49].current_val) : 1.5;
+      const gain = params[50] ? Number(params[50].current_val) : 0.0025;
+      const setText = (id, text) => { document.getElementById(id).textContent = text; };
+      if (!d) {
+        setText("tvTenFL", "-"); setText("tvTenFR", "-"); setText("tvTenMean", "-");
+        setText("tvTenTarget", "-"); setText("tvTenErr", "-"); setText("tvTenPiPos", "-");
+        setText("tvTenPiTgt", "-"); setText("tvTenParams", "-");
+        const badge = document.getElementById("tensionStateBadge");
+        badge.textContent = "未启用";
+        badge.className = "pill";
+        return;
+      }
+      const fl = d.rs485_l_force_n;
+      const fr = d.rs485_r_force_n;
+      const mean = 0.5 * (fl + fr);
+      const err = target - mean;
+      setText("tvTenFL", `${fl.toFixed(1)} N`);
+      setText("tvTenFR", `${fr.toFixed(1)} N`);
+      setText("tvTenMean", `${mean.toFixed(1)} N`);
+      setText("tvTenTarget", target > 0 ? `${target.toFixed(1)} N` : "0.0 N（未启用）");
+      setText("tvTenErr", target > 0 ? `${err >= 0 ? "+" : ""}${err.toFixed(1)} N` : "-");
+      setText("tvTenPiPos", `${(d.pitch_pos * 1000).toFixed(1)} mm`);
+      setText("tvTenPiTgt", `${(d.pitch_target * 1000).toFixed(1)} mm`);
+      setText("tvTenParams", `±${tolerance.toFixed(1)} N / ${gain.toFixed(4)} m/N`);
+      const state = tensionStateBadge(d, gate, target, tolerance);
+      const badge = document.getElementById("tensionStateBadge");
+      badge.textContent = state.text;
+      badge.className = "pill" + (state.cls ? ` ${state.cls}` : "");
+    }
+
+    function captureTensionRow() {
+      const d = lastFastTelemetry;
+      if (!d) {
+        log("无实时遥测，无法记录当前点", "err");
+        return;
+      }
+      const fl = d.rs485_l_force_n;
+      const fr = d.rs485_r_force_n;
+      const mean = 0.5 * (fl + fr);
+      const row = [
+        new Date().toISOString(),
+        tensionDistanceValue().toFixed(1),
+        (d.pitch_pos * 1000).toFixed(2),
+        fl.toFixed(2),
+        fr.toFixed(2),
+        mean.toFixed(2),
+      ].join(",");
+      tensionCsvRows.push(row);
+      const header = "time,distance_m,pitch_pos_mm,F_L_N,F_R_N,mean_N";
+      document.getElementById("tensionCsv").value = [header].concat(tensionCsvRows).join("\n");
+      log("拉力控制：已记录当前点", "ok");
+    }
+
+    function copyTensionCsv() {
+      const text = document.getElementById("tensionCsv").value;
+      if (!text || !navigator.clipboard) {
+        log("没有可复制的 CSV 行", "warn");
+        return;
+      }
+      navigator.clipboard.writeText(text).then(() => log("已复制拉力采数 CSV", "ok"));
+    }
+
+    renderTensionMap();
+    updateTensionTargetPreview();
+    updateTensionUI(lastFastTelemetry);
+
     let actuatorTelemetry = null;
     const actTab = document.createElement('button'); actTab.className='tab-btn'; actTab.dataset.tab='actuators'; actTab.textContent='执行器控制'; actTab.onclick=()=>switchRightTab('actuators'); document.querySelector('.tab-bar').appendChild(actTab);
     function releaseActuators() { send({action:'actuator_release_all'}); }

@@ -202,6 +202,20 @@ constexpr double kVisionYawSpeed = kYawCenterSpeed; // 输出轴 rad/s，RampTo 
 // 任务 5o：自动“瞄准”步视觉等待上限 s（严格小于 kAimTimeout）与在线不可用宽限 ms。
 constexpr double kVisionAutoAimTimeout = 5.0;
 constexpr std::uint32_t kVisionAimUnavailableGraceMs = 300;
+// 任务 5q 拉力瞄准闭环（pitch 丝杠调皮筋预紧力）：测力换算与 rs485 遥测同源。
+constexpr double kTensionLeftZeroRaw = 5.0;
+constexpr double kTensionRightZeroRaw = 4.0;
+constexpr double kTensionNPerRaw = 2.06; // N/raw，4g 联合标定近似系数
+constexpr double kTensionPitchSpeed = 0.010; // m/s，闭环与回零后手动点动上限相同。
+constexpr double kTensionAimMaxStepM = 0.015; // m，单步限幅。
+constexpr std::uint32_t kTensionAimStableMs = 100; // pitch 停稳连续保持时间。
+constexpr std::uint32_t kTensionAimDelayMs = 300; // 停稳后等丝杠和测力滤波稳定。
+constexpr std::uint32_t kTensionAimSampleFrames = 4; // 每轮平均的新样本对数。
+constexpr std::uint32_t kTensionAimFreshMs = 500; // 双端样本最大年龄。
+constexpr std::uint32_t kTensionAimCollectTimeoutMs = 1200; // 4 帧采集超时。
+constexpr std::uint32_t kTensionAimSettleTimeoutMs = 4000; // 未停稳累计超时。
+constexpr std::uint32_t kTensionAimMaxMoves = 14; // 单轮最多步进次数。
+constexpr std::uint32_t kTensionAimTotalTimeoutMs = 25000; // 单轮总时长上限。
 constexpr double kPitchTolerance = 0.0005; // m，待标定。
 constexpr double kPitchVelocityTolerance = 0.002; // m/s，待标定。
 constexpr double kServoTolerance = Radians(1.5); // rad，待标定。

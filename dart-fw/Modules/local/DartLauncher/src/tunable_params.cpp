@@ -56,6 +56,10 @@ constexpr ParamDesc kParamTable[] = {
     {ParamId::VisionYawGain, "kVisionYawGain", -3000.0f, 3000.0f, static_cast<float>(kVisionYawGain), true},
     {ParamId::VisionAimTolerance, "kVisionAimTolerance", 0.0005f, 0.0175f,
      static_cast<float>(kVisionAimTolerance), true},
+
+    {ParamId::TensionTargetN, "kTensionTargetN", 0.0f, 230.0f, 0.0f, true},
+    {ParamId::TensionAimToleranceN, "kTensionAimToleranceN", 0.5f, 10.0f, 1.5f, true},
+    {ParamId::TensionPitchGain, "kTensionPitchGain", 0.0f, 0.010f, 0.0025f, true},
 };
 
 std::uint32_t Fnv1aMix(std::uint32_t hash, const void *data, std::size_t len) {
@@ -171,6 +175,10 @@ float TunableParamStore::ReadField(const RuntimeParams &p, ParamId id) {
 
     case ParamId::VisionYawGain: return static_cast<float>(p.vision_yaw_gain);
     case ParamId::VisionAimTolerance: return static_cast<float>(p.vision_aim_tolerance);
+
+    case ParamId::TensionTargetN: return static_cast<float>(p.tension_target_n);
+    case ParamId::TensionAimToleranceN: return static_cast<float>(p.tension_aim_tolerance_n);
+    case ParamId::TensionPitchGain: return static_cast<float>(p.tension_pitch_gain);
     }
     return 0.0f;
 }
@@ -219,6 +227,10 @@ void TunableParamStore::WriteField(RuntimeParams &p, ParamId id, float v) {
 
     case ParamId::VisionYawGain: p.vision_yaw_gain = v; break;
     case ParamId::VisionAimTolerance: p.vision_aim_tolerance = v; break;
+
+    case ParamId::TensionTargetN: p.tension_target_n = v; break;
+    case ParamId::TensionAimToleranceN: p.tension_aim_tolerance_n = v; break;
+    case ParamId::TensionPitchGain: p.tension_pitch_gain = v; break;
     }
 }
 

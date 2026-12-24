@@ -1118,6 +1118,187 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .log-line.err .log-msg { color: #f87171; }
 .log-line.info .log-msg { color: var(--text-secondary); }
 
+/* Tension Control Tab (5q) */
+.tab-bar {
+  overflow-x: auto;
+}
+
+.tab-btn {
+  white-space: nowrap;
+}
+
+.tension-body {
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tension-gate-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px;
+}
+
+.tension-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.tension-chip.ok {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: var(--up-dim);
+}
+
+.tension-chip.fail {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.45);
+  background: var(--danger-dim);
+}
+
+.tension-gate-reasons {
+  padding: 0 10px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.tension-gate-reasons.ok { color: #34d399; }
+.tension-gate-reasons.fail { color: #fbbf24; }
+
+.tension-mode-group {
+  align-self: flex-start;
+}
+
+.tension-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.tension-slider-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.tension-slider-row input[type="number"] {
+  width: 82px;
+}
+
+.tension-unit {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.tension-mapped {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.tension-yellow-hint {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: var(--warn-dim);
+  color: #fbbf24;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.tension-orange-hint {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(249, 115, 22, 0.6);
+  background: var(--down-dim);
+  color: #fdba74;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.tension-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.tension-actions button {
+  flex: 1;
+}
+
+.tension-actions button:disabled,
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tension-map-table-wrap {
+  overflow-x: auto;
+  padding: 6px;
+}
+
+.tension-map-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.tension-map-table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-weight: 500;
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.tension-map-table td {
+  padding: 3px;
+}
+
+.tension-map-table input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  font-size: 11px;
+  padding: 0 5px;
+}
+
+.tension-map-table td:nth-child(1) input { width: 62px; }
+.tension-map-table td:nth-child(2) input { width: 70px; }
+.tension-map-table td:nth-child(3) input { width: 60px; }
+.tension-map-table td:nth-child(4) input { width: 110px; }
+.tension-map-table td:nth-child(5) { width: 28px; }
+
+.tension-csv {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.tension-csv:focus {
+  border-color: var(--accent);
+}
+
 /* Dialogs */
 dialog {
   background: var(--bg-panel);
@@ -1159,119 +1340,4 @@ dialog h3 {
   justify-content: flex-end;
   gap: 8px;
   margin-top: 14px;
-}
-
-/* ============================================================
-   BIAO 相机画面（ROS /camera/debug_image 推流）
-   ============================================================ */
-.vision-panel {
-  flex: 1.15;
-  min-height: 210px;
-}
-
-.vision-viewport {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  background: radial-gradient(circle at 50% 45%, #0f1620 0%, #06090d 85%);
-}
-
-#visionStream {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-  background: #05070a;
-}
-
-#visionStream.hidden {
-  opacity: 0;
-}
-
-.vision-placeholder {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 18px;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: 12px;
-  pointer-events: none;
-}
-
-.vision-placeholder strong {
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.vision-placeholder.hidden {
-  display: none;
-}
-
-.vision-hud {
-  position: absolute;
-  left: 10px;
-  bottom: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  pointer-events: none;
-}
-
-.vision-hud-chip {
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  background: rgba(6, 10, 16, 0.72);
-  border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(2px);
-}
-
-/* 相机画面放大占满左栏（示波器临时隐藏） */
-.vision-panel.maximized {
-  flex: 1 1 auto;
-}
-
-.left-pane.has-vision-max .twin-panel,
-.left-pane.has-vision-max .scope-panel {
-  display: none;
-}
-
-@media (max-width: 1100px) {
-  .vision-panel {
-    min-height: 180px;
-  }
-}
-
-/* MuJoCo 不可用时折叠孪生面板，把空间让给相机画面 */
-.twin-panel.twin-unavailable {
-  flex: 0 0 auto;
-  min-height: 0;
-}
-
-.twin-panel.twin-unavailable .twin-viewport {
-  min-height: 64px;
-  background: #0a0f16;
-}
-
-.twin-panel.twin-unavailable .twin-overlay-top,
-.twin-panel.twin-unavailable .twin-overlay-bottom {
-  display: none;
-}
-
-.twin-panel.twin-unavailable .twin-placeholder {
-  position: static;
-  padding: 12px;
 }

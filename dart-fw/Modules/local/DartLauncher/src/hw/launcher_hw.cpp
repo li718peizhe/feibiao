@@ -553,6 +553,7 @@ void LauncherHardware::Tick(double now, double dt) {
             if (command_.mode == Mode::Manual && !sequence_.Busy()) { Manual(command_, mode_dt_, now); }
         }
         UpdateVisionAim();
+        UpdateTensionAim();
         if (sequence_.Busy()) { sequence_.Tick(now, command_.mode != Mode::Powerless); }
         mode_dt_ = 0;
         RefreshState(now);
@@ -565,7 +566,10 @@ void LauncherHardware::Tick(double now, double dt) {
             yaw_.Axis().SetGains(active_params_.yaw_pos, active_params_.yaw_speed);
             yaw_.Axis().SetCenterSpeed(active_params_.yaw_center_speed);
             arm_.Axis().SetGains(kArmPos, active_params_.arm_speed_gains);
-            if (applied_params_version_ != prev_params_version) { vision_aim_.Reset(); }
+            if (applied_params_version_ != prev_params_version) {
+                vision_aim_.Reset();
+                tension_aim_.Reset();
+            }
         }
     }
     // 每拍刷新故障边沿日志与蜂鸣器；state_ 在本拍已 RefreshState 过（含流程故障）。
@@ -755,8 +759,10 @@ void LauncherHardware::PublishHostSnapshot(double now) {
     fast.rs485_l_raw = rs485_now.left.raw;
     fast.rs485_r_raw = rs485_now.right.raw;
     // 4g 联合标定近似系数 ~2.06 N/raw，零点约 -5/-4
-    fast.rs485_l_force_x10 = static_cast<std::int16_t>(std::lround((rs485_now.left.raw + 5) * 20.6));
-    fast.rs485_r_force_x10 = static_cast<std::int16_t>(std::lround((rs485_now.right.raw + 4) * 20.6));
+    fast.rs485_l_force_x10 = static_cast<std::int16_t>(
+        std::lround((rs485_now.left.raw + kTensionLeftZeroRaw) * kTensionNPerRaw * 10.0));
+    fast.rs485_r_force_x10 = static_cast<std::int16_t>(
+        std::lround((rs485_now.right.raw + kTensionRightZeroRaw) * kTensionNPerRaw * 10.0));
     fast.rc_left_x = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.left_x, -1.0, 1.0) * 100.0));
     fast.rc_right_y = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.right_y, -1.0, 1.0) * 100.0));
     fast.rc_wheel = static_cast<std::int8_t>(std::lround(Clamp(remote_input_.wheel, -1.0, 1.0) * 100.0));
@@ -846,6 +852,63 @@ void LauncherHardware::UpdateVisionAim() {
         XR_LOG_INFO("视觉瞄准: 停止 yaw=%.2fdeg", vis.frame.yaw_rad * 180.0 / kPi);
         break;
     case VisionAimEvent::None:
+        break;
+    }
+}
+
+void LauncherHardware::UpdateTensionAim() {
+    const std::uint32_t now_ms = LibXR::Timebase::GetMilliseconds();
+    const bool allow = kPitchInstalled && pitch_.Axis().Homed() && !Homing(pitch_.Axis()) &&
+        command_.mode == Mode::Manual && command_.group == ManualGroup::Aim &&
+        command_.pitch_rate == 0.0 && state_.latch_state == LatchState::Released &&
+        !sequence_.Busy() && !Safety::SliderMustHold(state_) &&
+        state_.fault == SafetyFault::None && !command_.estop && !command_.match_override &&
+        !command_.leave_manual && state_.remote_online &&
+        active_params_.tension_target_n > 0.0 && active_params_.tension_pitch_gain > 0.0;
+    const TensionSnapshot rs485 = tension_rs485_.Read();
+    const double force_left_n = (rs485.left.raw + kTensionLeftZeroRaw) * kTensionNPerRaw;
+    const double force_right_n = (rs485.right.raw + kTensionRightZeroRaw) * kTensionNPerRaw;
+    TensionAimInput in{};
+    in.now_ms = now_ms;
+    in.allow = allow;
+    in.target_n = active_params_.tension_target_n;
+    in.tolerance_n = active_params_.tension_aim_tolerance_n;
+    in.gain_m_per_n = active_params_.tension_pitch_gain;
+    in.force_left_n = force_left_n;
+    in.force_right_n = force_right_n;
+    in.left_valid = rs485.left.valid;
+    in.right_valid = rs485.right.valid;
+    in.left_samples = rs485.left.samples;
+    in.right_samples = rs485.right.samples;
+    in.left_age_ms = rs485.left.age_ms;
+    in.right_age_ms = rs485.right.age_ms;
+    in.pitch_settled = pitch_.Axis().Settled(kPitchTolerance, kPitchVelocityTolerance);
+    in.pitch_target = pitch_.Axis().Target();
+    in.pitch_min = pitch_.Axis().Minimum();
+    in.pitch_max = pitch_.Axis().Maximum();
+    const TensionAimOutput out = tension_aim_.Update(in);
+    if (out.set_target) { pitch_.Axis().RampTo(out.target_m, kTensionPitchSpeed); }
+    if (prev_tension_allow_ && !allow) {
+        if (pitch_.Axis().Homed() && !Homing(pitch_.Axis())) { pitch_.Axis().HoldPosition(); }
+        tension_aim_.Reset();
+    }
+    prev_tension_allow_ = allow;
+    const double obs = 0.5 * (force_left_n + force_right_n);
+    const double pitch_mm = pitch_.Axis().Position() * 1000.0;
+    switch (out.event) {
+    case TensionAimEvent::Reached:
+        XR_LOG_INFO("拉力到位 %.1f/%.1fN pi=%.1fmm", obs, active_params_.tension_target_n, pitch_mm);
+        break;
+    case TensionAimEvent::LimitHit:
+        XR_LOG_WARN("拉力触限 %.1f/%.1fN pi=%.1fmm", obs, active_params_.tension_target_n, pitch_mm);
+        break;
+    case TensionAimEvent::SensorStale:
+        XR_LOG_WARN("拉力测力失效，闭环停止");
+        break;
+    case TensionAimEvent::Stopped:
+        XR_LOG_WARN("拉力闭环停止 %.1f/%.1fN", obs, active_params_.tension_target_n);
+        break;
+    case TensionAimEvent::None:
         break;
     }
 }

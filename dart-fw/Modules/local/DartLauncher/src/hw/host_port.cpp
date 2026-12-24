@@ -127,7 +127,7 @@ void HostPort::HandleStudioFrame(const StudioFrame &frame, std::uint32_t now_ms)
     case HostMsgType::ParamList: {
         const std::size_t total = params_.Count();
         const ParamDesc *descs = params_.Descriptors();
-        std::array<float, 48> cur_vals{};
+        std::array<float, 64> cur_vals{};
         {
             LibXR::Mutex::LockGuard lock(param_mutex_);
             for (std::size_t i = 0; i < total && i < cur_vals.size(); ++i) {

@@ -415,6 +415,9 @@
                 <div class="telem-card-head">门控状态（全部满足才能应用目标）</div>
                 <div class="tension-gate-chips" id="tensionGateChips"></div>
                 <div class="tension-gate-reasons" id="tensionGateReasons">等待实时遥测…</div>
+                <div class="tension-group-hint">
+                  UI 遥测拿不到组别/摇杆状态：拉力闭环只在<b>手动 Aim 组（左拨杆上）+ 右摇杆回中</b>时动作；在滑块组/装弹组时 ParamId 48 仍会写入但 pitch 不动；切组、上膛或「停止闭环」会立即刹停。
+                </div>
               </div>
 
               <div class="telem-card">

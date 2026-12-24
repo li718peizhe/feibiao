@@ -780,22 +780,24 @@ button.recording .rec-dot {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 8px;
+  gap: 1px;
+  padding: 0 3px;
   background: var(--bg-elevated);
   border-bottom: 1px solid var(--border);
+  overflow-x: auto;
 }
 
 .tab-btn {
   height: 28px;
-  padding: 0 11px;
+  padding: 0 3px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
-  gap: 6px;
+  gap: 2px;
+  white-space: nowrap;
 }
 
 .tab-btn:hover {
@@ -810,16 +812,16 @@ button.recording .rec-dot {
 }
 
 .tab-count {
-  padding: 0 5px;
-  min-width: 17px;
-  height: 16px;
-  line-height: 16px;
+  padding: 0 3px;
+  min-width: 14px;
+  height: 14px;
+  line-height: 14px;
   text-align: center;
   border-radius: 999px;
   background: var(--border);
   color: var(--text-secondary);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 9px;
 }
 
 .tab-count.dirty {
@@ -1041,6 +1043,11 @@ input[type="range"]::-webkit-slider-thumb:hover {
   overflow: hidden;
 }
 
+/* 右栏内容较多时由 .telem-scroll 滚动，卡片保持自身高度不被 flex-shrink 压扁裁切 */
+.telem-scroll > .telem-card {
+  flex-shrink: 0;
+}
+
 .telem-card-head {
   padding: 5px 9px;
   background: var(--bg-elevated);
@@ -1119,14 +1126,6 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .log-line.info .log-msg { color: var(--text-secondary); }
 
 /* Tension Control Tab (5q) */
-.tab-bar {
-  overflow-x: auto;
-}
-
-.tab-btn {
-  white-space: nowrap;
-}
-
 .tension-body {
   padding: 9px 10px;
   display: flex;
@@ -1171,6 +1170,14 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .tension-gate-reasons.ok { color: #34d399; }
 .tension-gate-reasons.fail { color: #fbbf24; }
+
+.tension-group-hint {
+  padding: 6px 10px 8px;
+  border-top: 1px dashed var(--border);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
 
 .tension-mode-group {
   align-self: flex-start;

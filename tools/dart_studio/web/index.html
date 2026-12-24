@@ -81,6 +81,40 @@
     <!-- 主工作区：左（3D 孪生 + 2x2 波形） / 右（调参 / 遥测 / 日志） -->
     <div class="workspace">
       <div class="left-pane" id="leftPane">
+        <!-- BIAO 海康相机实时画面（ROS /camera/debug_image） -->
+        <section class="panel vision-panel">
+          <div class="panel-bar">
+            <div class="panel-bar-title">
+              <span>相机画面</span>
+              <span class="panel-bar-sub">BIAO · /camera/debug_image</span>
+            </div>
+            <div class="panel-bar-actions">
+              <span class="pill" id="visSrcPill">ROS 等待中</span>
+              <span class="pill mono" id="visFpsPill">— fps</span>
+              <span class="pill mono" id="visAgePill">— ms</span>
+              <button class="sm ghost" id="btnVisionFreeze" onclick="visionView.toggleFreeze()">冻结</button>
+              <button class="sm ghost" onclick="visionView.reconnect()">重连</button>
+              <button class="icon-btn ghost" title="放大/还原" onclick="toggleVisionMax()">⤢</button>
+            </div>
+          </div>
+
+          <div class="vision-viewport" id="visionViewport">
+            <img id="visionStream" alt="BIAO Camera Stream" />
+            <div class="vision-placeholder" id="visionPlaceholder">
+              <strong>等待 BIAO 视觉节点画面</strong>
+              <span>请确认视觉节点在运行并发布 /camera/debug_image（无显示模式即可，ROS 不依赖 DISPLAY）</span>
+            </div>
+
+            <div class="vision-hud">
+              <span class="vision-hud-chip" id="visTxState">STATE —</span>
+              <span class="vision-hud-chip" id="visChipYaw">YAW —</span>
+              <span class="vision-hud-chip" id="visChipDir">DIR —</span>
+              <span class="vision-hud-chip" id="visChipDet">DET —</span>
+              <span class="vision-hud-chip" id="visChipCoords">XYZ —</span>
+            </div>
+          </div>
+        </section>
+
         <!-- 嵌入式 MuJoCo 3D 孪生视口 -->
         <section class="panel twin-panel">
           <div class="twin-viewport">
@@ -284,6 +318,20 @@
                   <div class="telem-kv"><span class="telem-k">ok / invalid / crc_err</span><span class="telem-v" id="tvVisStat">-</span></div>
                 </div>
               </div>
+
+              <div class="telem-card" id="biaoCard">
+                <div class="telem-card-head">BIAO ROS 视觉源（sidecar）</div>
+                <div class="telem-kv-grid">
+                  <div class="telem-kv"><span class="telem-k">ROS 连接</span><span class="telem-v" id="tvBiaoConn">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">画面延迟</span><span class="telem-v" id="tvBiaoFrameAge">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">tx state</span><span class="telem-v" id="tvBiaoState">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">目标 yaw</span><span class="telem-v" id="tvBiaoYaw">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">tx 更新延迟</span><span class="telem-v" id="tvBiaoYawAge">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">检测</span><span class="telem-v" id="tvBiaoDet">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">坐标 x / y / z</span><span class="telem-v" id="tvBiaoCoords">-</span></div>
+                  <div class="telem-kv"><span class="telem-k">话题计数</span><span class="telem-v" id="tvBiaoTopics">-</span></div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -485,6 +533,7 @@
 
   <script src="/twin.js"></script>
   <script src="/scope.js"></script>
+  <script src="/vision.js"></script>
   <script src="/studio-socket.js"></script>
   <script>
     const params = {};
@@ -573,13 +622,15 @@
           title: "视觉 Yaw (°)", minSpan: 1.0, deadband: 0.2, decimals: 2,
           series: [
             { key: "vis_yaw_deg", color: "#38bdf8", label: "vis yaw", dir: 1 },
+            { key: "biao_yaw_deg", color: "#a78bfa", label: "BIAO", dir: 1 },
           ],
         },
         {
           canvasId: "cvsPitch", badgeId: "dirPitch", titleId: "title1", legendId: "leg1",
-          title: "视觉 t_offset (ms)", minSpan: 10.0, deadband: 1.0, decimals: 0,
+          title: "视觉 t_offset (ms) / tx state", minSpan: 10.0, deadband: 1.0, decimals: 0,
           series: [
             { key: "vis_t_offset_ms", color: "#34d399", label: "t_off", dir: 1 },
+            { key: "biao_tx_state", color: "#fbbf24", label: "tx", dir: 1 },
           ],
         },
         {
@@ -624,6 +675,9 @@
 
     const twin = new window.EmbeddedTwinController(send);
     twin.startStream();
+
+    const visionView = new window.VisionViewController();
+    visionView.startStream();
 
     const scope = new window.BidirectionalScope(SCOPE_PRESETS.pos);
 
@@ -753,6 +807,8 @@
         document.getElementById("bStep").innerHTML = `Step <strong>${d.step_name} (${d.darts_remaining})</strong>`;
       } else if (d.type === "telemetry_vision") {
         onTelemetryVision(d);
+      } else if (d.type === "vision_biao") {
+        onVisionBiao(d);
       } else if (d.type === "param_info") {
         params[d.param_id] = d;
         scheduleParamRender();
@@ -938,6 +994,7 @@
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       set("tvVisState", "-"); set("tvVisYaw", "-"); set("tvVisDir", "-"); set("tvVisDist", "-");
       set("tvVisTs", "-"); set("tvVisToff", "-"); set("tvVisAge", "-"); set("tvVisStat", "-");
+      // 仅重置固件遥测侧；BIAO sidecar 由自己的消息驱动，不随 C 板断开而清空
       updateTensionUI(null);
     }
 
@@ -973,6 +1030,90 @@
       if (lastFastTelemetry) {
         scope.push(Object.assign({}, lastFastTelemetry, lastVisionSample));
       }
+    }
+
+    // BIAO ROS sidecar：画面状态 + 0xA5 发送状态 + 目标 yaw
+    let lastBiaoVision = null;
+    function onVisionBiao(d) {
+      lastBiaoVision = d;
+      const yawDeg = (d.yaw_rad * 180) / Math.PI;
+      const set = (id, text, cls) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        if (cls !== undefined) el.className = cls;
+      };
+      const yawFresh = d.yaw_age_ms !== null && d.yaw_age_ms <= 1500;
+      const yawText = yawFresh ? `${yawDeg >= 0 ? "+" : ""}${yawDeg.toFixed(2)}°` : "—";
+      const detected = !!d.detected;
+      // 顶栏 + 相机面板状态灯
+      const pill = document.getElementById("bVision");
+      if (!d.connected) {
+        pill.textContent = "VIS ROS 未连接";
+        pill.className = "pill danger";
+      } else if (!detected) {
+        pill.textContent = "VIS 在线 · 无目标";
+        pill.className = "pill ok";
+      } else {
+        pill.textContent = `VIS 锁定 ${yawText}`;
+        pill.className = "pill " + (yawFresh ? "ok" : "warn");
+      }
+      const srcPill = document.getElementById("visSrcPill");
+      if (srcPill) {
+        srcPill.textContent = !d.connected ? "ROS 未连接" : d.frame_age_ms === null
+          ? "ROS 在线 · 无画面" : `ROS 在线 · ${d.frame_age_ms} ms`;
+        srcPill.className = "pill " + (!d.connected ? "danger" : d.frame_age_ms !== null && d.frame_age_ms < 500 ? "ok" : "warn");
+      }
+      set("visAgePill", d.frame_age_ms === null ? "— ms" : `${d.frame_age_ms} ms`);
+      if (d.error) set("visSrcPill", "ROS 错误");
+
+      // 相机 HUD
+      set("visTxState", d.tx_available ? `TX STATE ${d.tx_state}` : "TX 串口未启用");
+      set("visChipYaw", `YAW ${yawText}`);
+      set("visChipDir", `DIR ${yawFresh && d.has_target ? (d.direction_name || d.direction) : "—"}`);
+      set("visChipDet", `DET ${detected ? "✓" : "✗"}`);
+      const c = d.coords;
+      set("visChipCoords", c && c.length >= 3
+        ? `XYZ ${c[0].toFixed(2)} ${c[1].toFixed(2)} ${c[2].toFixed(2)}` : "XYZ —");
+
+      // 遥测页 sidecar 卡片
+      set("tvBiaoConn", d.connected ? "已连接" : "未连接");
+      set("tvBiaoFrameAge", d.frame_age_ms === null ? "—" : `${d.frame_age_ms} ms`);
+      set("tvBiaoState", d.tx_available
+        ? `${d.tx_state}${d.tx_state === 1 ? " (有目标)" : " (无目标)"}`
+        : `串口未启用（检测=${detected ? 1 : 0}）`);
+      set("tvBiaoYaw", yawFresh ? `${d.yaw_rad.toFixed(4)} rad / ${yawDeg.toFixed(2)}°` : "— (无目标/过期)");
+      set("tvBiaoYawAge", d.yaw_age_ms === null ? "—" : `${d.yaw_age_ms} ms`);
+      set("tvBiaoDet", detected ? "检测到" : "未检测");
+      set("tvBiaoCoords", c && c.length >= 3
+        ? `${c[0].toFixed(3)} / ${c[1].toFixed(3)} / ${c[2].toFixed(3)}`
+        : d.coords ? d.coords.join(" / ") : "—");
+      const topics = d.topics || {};
+      set("tvBiaoTopics", Object.entries(topics).map(([k, v]) => `${k.split("/").pop()}:${v}`).join(" · ") || "—");
+      if (d.error) set("tvBiaoConn", `错误: ${d.error}`);
+
+      // 视觉 yaw 送入示波器（与固件 0x12 同轨）
+      if (yawFresh) {
+        const sample = {
+          vis_yaw_deg: yawDeg,
+          vis_t_offset_ms: d.t_offset_ms || 0,
+          vis_age_ms: d.age_ms === undefined ? 65535 : d.age_ms,
+          yaw_pos: lastFastTelemetry ? lastFastTelemetry.yaw_pos : 0,
+        };
+        lastVisionSample = sample;
+        lastVisionSample.biao_yaw_deg = yawDeg;
+        lastVisionSample.biao_tx_state = detected ? 1 : 0;
+        scope.push(Object.assign({}, lastFastTelemetry || {}, lastVisionSample));
+      }
+    }
+
+    function toggleVisionMax() {
+      const panel = document.querySelector(".vision-panel");
+      if (!panel) return;
+      const max = panel.classList.toggle("maximized");
+      document.getElementById("leftPane").classList.toggle("has-vision-max", max);
+      const btn = document.getElementById("btnVisionFreeze");
+      if (btn) btn.textContent = "冻结";
     }
 
     function submitParam(pid, newVal) {
